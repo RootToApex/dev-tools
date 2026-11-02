@@ -13,14 +13,20 @@ def clean_env():
     return env
 
 
-def call_claude(prompt: str, model: str = "sonnet", timeout: int = 900) -> str:
+def call_claude(prompt: str, model: str = "sonnet", timeout: int = 900, *,
+                setting_sources=None, env=None) -> str:
     if not ledger.active():
-        return ledger.invoke("llm", 1, call_claude, prompt, model, timeout)
-    with tempfile.TemporaryDirectory(prefix="skill-loop-llm-") as cwd:  # 프로젝트 문맥 오염 방지
+        options = {} if setting_sources is None and env is None else {"setting_sources": setting_sources, "env": env}
+        return ledger.invoke("llm", 1, call_claude, prompt, model, timeout, **options)
+    cmd = ["claude", "-p", "--model", model, "--output-format", "json"]
+    if setting_sources is not None:
+        cmd += ["--setting-sources", setting_sources]
+    with tempfile.TemporaryDirectory(prefix="skill-loop-llm-",
+                                     dir="/private/tmp" if setting_sources is not None else None) as cwd:  # 프로젝트 문맥 오염 방지
         p = subprocess.run(
-            ["claude", "-p", "--model", model, "--output-format", "json"],
+            cmd,
             input=prompt, capture_output=True, text=True,
-            timeout=timeout, env=clean_env(), cwd=cwd,
+            timeout=timeout, env=clean_env() if env is None else env, cwd=cwd,
         )
     try:
         data = json.loads(p.stdout)

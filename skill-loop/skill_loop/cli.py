@@ -5,6 +5,7 @@ from . import existing as ex
 from . import evaluate as ev
 from . import gen as gen_mod
 from . import improve as imp
+from . import integration as integration_mod
 from . import mine as mine_mod
 from .merge import merge as merge_themes_cmd, select_themes
 from .util import DATA, read_json
@@ -30,6 +31,14 @@ def main(argv=None):
     p.add_argument("--skill", required=True); p.add_argument("--version", default="v0")
     p.add_argument("--split", choices=["train", "val", "all"], default="all")
     p.add_argument("--no-skill", action="store_true")
+    p = sub.add_parser("integration")
+    p.add_argument("--set-dir", required=True)
+    p.add_argument("--label", required=True)
+    p.add_argument("--skills", required=True, help="a,b,c")
+    p.add_argument("--repeat", type=int, default=1)
+    p.add_argument("--hooks", action="store_true")
+    p.add_argument("--model", default="opus")
+    p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("improve"); p.add_argument("--skill", required=True)
     p.add_argument("--max-iters", type=int, default=3)
     p.add_argument("--candidates", type=int, default=1)
@@ -57,6 +66,8 @@ def main(argv=None):
             r["score"], r["score_train"], r["score_val"], r["cost_usd"], r["path"]))
     elif a.cmd == "improve":
         imp.improve(a.skill, a.max_iters, candidates=a.candidates, lessons=a.lessons)
+    elif a.cmd == "integration":
+        integration_mod.integration(a.set_dir, a.label, a.skills, a.repeat, a.hooks, a.model, a.dry_run)
     elif a.cmd == "adopt":
         adopt_mod.adopt(a.skill, a.version)
     elif a.cmd == "pipeline":

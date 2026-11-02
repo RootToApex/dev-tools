@@ -77,10 +77,10 @@ def git_changed(wd) -> set:
     return {line[3:].strip().strip('"') for line in out.splitlines() if len(line) > 3}
 
 
-def llm_judge(criterion: str, answer: str):
+def llm_judge(criterion: str, answer: str, **claude_options):
     prompt = ("다음 기준을 AI 답변이 충족하는지 판정하라. 첫 줄에 PASS 또는 FAIL 만 쓰고, 둘째 줄에 한 줄 이유.\n"
               "기준: %s\n\n[답변]\n%s" % (criterion, answer[:6000]))
-    out = ledger.invoke("llm_judge", 1, call_claude, prompt, "sonnet", timeout=300).strip()
+    out = ledger.invoke("llm_judge", 1, call_claude, prompt, "sonnet", timeout=300, **claude_options).strip()
     first = out.splitlines()[0].upper() if out else ""
     return first.startswith("PASS"), out[:200]
 
@@ -141,7 +141,8 @@ def train_evidence(task, parsed, wd):
 
 
 def run_task(task, skill_name=None, skill_md=None, model="opus", timeout=900, judge=llm_judge,
-             existing=False, extra_dir=None):
+             existing=False, extra_dir=None, *, workdir_setup=None, setting_sources=None,
+             env=None, dry_run=False):
     """existing=True: 기존 전역 스킬 개선 모드. skill_md 없음 = 기준선(전역 원본이 그대로 보임, 원본 이름으로 발동 판정),
     skill_md 있음 = 후보(<name>-cand 로 설치 + 전역 원본 off)."""
     wd = None
@@ -153,16 +154,23 @@ def run_task(task, skill_name=None, skill_md=None, model="opus", timeout=900, ju
     rec = {"id": task["id"], "split": task.get("split"), "status": "ok"}
     parsed, cr = parse_stream([]), []
     try:
-        wd = setup_workdir(task, skill_name if skill_md is not None else None, skill_md, extra_dir)
+        wd = (workdir_setup(task) if workdir_setup else
+              setup_workdir(task, skill_name if skill_md is not None else None, skill_md, extra_dir))
         cmd = ["claude", "-p", "--model", model, "--permission-mode", "acceptEdits",
                "--output-format", "stream-json", "--verbose", "--allowedTools", ALLOWED_TOOLS]
         if settings:
             cmd += ["--settings", settings]
+        if setting_sources is not None:
+            cmd += ["--setting-sources", setting_sources]
+        if dry_run:
+            rec.update(status="dry-run", workdir=str(wd), command=cmd)
+            print(json.dumps(rec, ensure_ascii=False))
+            return rec
         with ledger.track("evaluate", 1) as call:
             p = subprocess.run(
                 cmd,
                 input=task["prompt"], capture_output=True, text=True,
-                timeout=timeout, env=clean_env(), cwd=str(wd))
+                timeout=timeout, env=clean_env() if env is None else env, cwd=str(wd))
             parsed = parse_stream(p.stdout.splitlines(), collect_tools=task.get("split") == "train")
             ledger.set_cost(parsed.get("estimated_usd"))
             call["success"] = p.returncode == 0 and bool(p.stdout.strip()) and not parsed["is_error"]
