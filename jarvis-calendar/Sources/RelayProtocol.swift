@@ -1,0 +1,151 @@
+import Foundation
+
+enum RelayTime {
+    static let zone = TimeZone(identifier: "Asia/Seoul")!
+    private static let seconds: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = zone
+        return formatter
+    }()
+    private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = zone
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter
+    }()
+
+    static func parse(_ value: String) -> Date? {
+        guard value.range(
+            of: #"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?\+09:00\z"#,
+            options: .regularExpression
+        ) != nil else { return nil }
+
+        let whole = String(value.prefix(19)) + "+09:00"
+        guard let date = seconds.date(from: whole), seconds.string(from: date) == whole else {
+            return nil
+        }
+        let fraction = value.dropFirst(19).dropLast(6)
+        return date.addingTimeInterval(Double("0" + fraction) ?? 0)
+    }
+
+    static func format(_ date: Date) -> String {
+        fractional.string(from: date)
+    }
+}
+
+struct RelayRequest: Decodable {
+    enum Operation {
+        case calendars
+        case list(start: Date, end: Date)
+        case add(title: String, start: Date, end: Date, allDay: Bool,
+                 calendar: String?, location: String?, notes: String?)
+    }
+
+    private enum Key: String, CodingKey {
+        case v, id, op, start, end, title, calendar, location, notes
+        case createdAt = "created_at"
+        case allDay = "all_day"
+    }
+
+    private enum Name: String, Decodable {
+        case calendars, list, add
+    }
+
+    let id: String?
+    let createdAt: Date?
+    let operation: Result<Operation, RelayError>
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Key.self)
+        let candidate = try? fields.decode(String.self, forKey: .id)
+        id = candidate.flatMap { value in
+            guard !value.isEmpty, value != ".", value != "..", !value.contains("/"),
+                  !value.utf8.contains(0), value.utf8.count <= 250 else { return nil }
+            return value
+        }
+        createdAt = try? fields.decode(Date.self, forKey: .createdAt)
+
+        do {
+            guard let id,
+                  id.range(of: #"\A[0-9a-fA-F]{12}4[0-9a-fA-F]{3}[89aAbB][0-9a-fA-F]{15}\z"#,
+                           options: .regularExpression) != nil,
+                  createdAt != nil, try fields.decode(Int.self, forKey: .v) == 1 else {
+                throw RelayError.badRequest
+            }
+            let name = try fields.decode(Name.self, forKey: .op)
+            if name == .calendars {
+                operation = .success(.calendars)
+                return
+            }
+
+            let start = try fields.decode(Date.self, forKey: .start)
+            let end = try fields.decode(Date.self, forKey: .end)
+            guard start < end else { throw RelayError.badRequest }
+            if name == .list {
+                operation = .success(.list(start: start, end: end))
+                return
+            }
+
+            let title = try fields.decode(String.self, forKey: .title)
+            guard (1...200).contains(title.count) else { throw RelayError.badRequest }
+            operation = .success(.add(
+                title: title, start: start, end: end,
+                allDay: try fields.decode(Bool.self, forKey: .allDay),
+                calendar: try fields.decode(String?.self, forKey: .calendar),
+                location: try fields.decode(String?.self, forKey: .location),
+                notes: try fields.decode(String?.self, forKey: .notes)
+            ))
+        } catch {
+            operation = .failure(error as? RelayError ?? .badRequest)
+        }
+    }
+}
+
+enum RelayError: String, Error {
+    case noPermission = "no_permission"
+    case badRequest = "bad_request"
+    case calendarNotFound = "calendar_not_found"
+    case calendarReadonly = "calendar_readonly"
+    case tooWide = "too_wide"
+    case internalError = "internal"
+
+    var detail: String {
+        switch self {
+        case .noPermission: return "캘린더 전체 접근 권한이 없습니다."
+        case .badRequest: return "요청의 필수 항목이 없거나 형식이 올바르지 않습니다."
+        case .calendarNotFound: return "지정한 캘린더를 찾을 수 없습니다."
+        case .calendarReadonly: return "지정한 캘린더에 일정을 추가할 수 없습니다."
+        case .tooWide: return "조회 기간은 최대 31일입니다."
+        case .internalError: return "캘린더 요청을 처리하지 못했습니다."
+        }
+    }
+}
+
+enum RelayReply {
+    case calendars([[String: Any]])
+    case events([[String: Any]])
+    case event([String: Any])
+    case failure(RelayError)
+
+    var logMessage: String {
+        if case .failure(let error) = self { return "요청 실패 " + error.rawValue }
+        return "요청 성공"
+    }
+
+    func json(id: String) throws -> Data {
+        var fields: [String: Any] = ["v": 1, "id": id, "ok": true]
+        switch self {
+        case .calendars(let calendars):
+            fields["calendars"] = calendars
+        case .events(let events):
+            fields["events"] = events
+        case .event(let event):
+            fields["event"] = event
+        case .failure(let error):
+            fields["ok"] = false
+            fields["error"] = error.rawValue
+            fields["detail"] = error.detail
+        }
+        return try JSONSerialization.data(withJSONObject: fields)
+    }
+}
