@@ -31,6 +31,14 @@ enum RelayTime {
     static func format(_ date: Date) -> String {
         fractional.string(from: date)
     }
+
+    /// EventKit은 종일 일정의 종료를 마지막 날 23:59:59로 준다. 계약대로 다음 날 자정(포함 안 함)으로 바꾼다.
+    static func allDayEnd(_ end: Date) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let lastDay = calendar.startOfDay(for: end.addingTimeInterval(-1))
+        return calendar.date(byAdding: .day, value: 1, to: lastDay)!
+    }
 }
 
 struct RelayRequest: Decodable {

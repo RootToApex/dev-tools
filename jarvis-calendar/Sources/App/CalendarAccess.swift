@@ -53,8 +53,9 @@ final class CalendarAccess {
             event.title = title
             event.startDate = start
             event.endDate = end
+            // 종일 일정에 시간대를 지정하면 EventKit이 종일 표시를 푼다.
+            event.timeZone = allDay ? nil : RelayTime.zone
             event.isAllDay = allDay
-            event.timeZone = RelayTime.zone
             event.location = location
             event.notes = notes
             do {
@@ -70,7 +71,7 @@ final class CalendarAccess {
         [
             "title": event.title ?? "",
             "start": RelayTime.format(event.startDate),
-            "end": RelayTime.format(event.endDate),
+            "end": RelayTime.format(event.isAllDay ? RelayTime.allDayEnd(event.endDate) : event.endDate),
             "all_day": event.isAllDay,
             "calendar": event.calendar.title
         ]

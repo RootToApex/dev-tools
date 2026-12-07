@@ -14,6 +14,10 @@ struct RelayTests {
         assert(RelayTime.parse("2026-02-30T12:00:00+09:00") == nil)
         assert(RelayTime.parse("2026-11-29T12:00:00Z") == nil)
         assert(RelayTime.parse("2026-11-29T12:00:00.1+09:00")! < RelayTime.parse("2026-11-29T12:00:00.2+09:00")!)
+        // 종일 일정 종료: EventKit의 23:59:59도, 이미 자정인 값도 다음 날 자정으로 맞춘다.
+        let nextMidnight = RelayTime.parse("2026-12-05T00:00:00+09:00")!
+        assert(RelayTime.allDayEnd(RelayTime.parse("2026-12-04T23:59:59+09:00")!) == nextMidnight)
+        assert(RelayTime.allDayEnd(nextMidnight) == nextMidnight)
         let startTime = RelayTime.parse(baseTime)!
         let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
