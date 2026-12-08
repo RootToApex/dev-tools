@@ -202,8 +202,19 @@ struct LiveSaveTest {
         let added = send([target])[0]
         expectEvent(added, "수정 대상 추가", start: "2027-01-20T10:00:00.000+09:00",
                     end: "2027-01-20T11:00:00.000+09:00", allDay: false)
+        /// 새 저장소로 id의 일정을 찾아, 임시 캘린더 일정일 때만 read로 읽는다.
+        /// 저장소가 해제되면 읽어 온 일정의 calendar가 nil이 되므로 읽는 동안 저장소를 붙잡는다.
+        func temporaryEvent<T>(_ id: String, _ read: (EKEvent) -> T) -> T? {
+            let reader = EKEventStore()
+            return withExtendedLifetime(reader) {
+                guard let event = reader.event(withIdentifier: id),
+                      event.calendar?.calendarIdentifier == temporaryID else { return nil }
+                return read(event)
+            }
+        }
+
         guard let eventID = (added["event"] as? [String: Any])?["id"] as? String, !eventID.isEmpty,
-              EKEventStore().event(withIdentifier: eventID)?.calendar?.calendarIdentifier == temporaryID else {
+              temporaryEvent(eventID, { _ in true }) == true else {
             print("추가한 일정의 id가 임시 캘린더 일정이 아니어서 수정·삭제 전에 멈춥니다.")
             print("실제 저장 시험 실패 \(failures + 1)건")
             return false
@@ -214,9 +225,8 @@ struct LiveSaveTest {
         let listedIDs = (listed["events"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         check(listed["ok"] as? Bool == true && listedIDs.contains(eventID), "list 결과에 추가한 일정의 id")
 
-        func stored() -> EKEvent? {
-            let event = EKEventStore().event(withIdentifier: eventID)
-            return event?.calendar?.calendarIdentifier == temporaryID ? event : nil
+        func stored(_ read: (EKEvent) -> Bool) -> Bool {
+            temporaryEvent(eventID, read) == true
         }
         func update(_ fields: [String: Any]) -> [String: Any] {
             var request = fields
@@ -231,25 +241,25 @@ struct LiveSaveTest {
                     end: "2027-01-20T15:30:00.000+09:00", allDay: false)
         let retimedEvent = retimed["event"] as? [String: Any]
         check(retimedEvent?["id"] as? String == eventID && retimedEvent?["title"] as? String == "시험 수정됨"
-              && stored()?.title == "시험 수정됨", "제목 수정이 저장되고 id가 그대로")
+              && stored { $0.title == "시험 수정됨" }, "제목 수정이 저장되고 id가 그대로")
 
         let toAllDay = update(["all_day": true, "start": "2027-01-21T00:00:00+09:00",
                                "end": "2027-01-22T00:00:00+09:00"])
         expectEvent(toAllDay, "종일로 전환", start: "2027-01-21T00:00:00.000+09:00",
                     end: "2027-01-22T00:00:00.000+09:00", allDay: true)
-        check(stored()?.isAllDay == true, "종일 전환이 저장됨")
+        check(stored { $0.isAllDay }, "종일 전환이 저장됨")
 
         let renamed = update(["title": "시험 종일 수정됨", "location": "회의실"])
         expectEvent(renamed, "종일 일정 제목만 수정", start: "2027-01-21T00:00:00.000+09:00",
                     end: "2027-01-22T00:00:00.000+09:00", allDay: true)
-        check(stored()?.title == "시험 종일 수정됨" && stored()?.location == "회의실" && stored()?.isAllDay == true,
+        check(stored { $0.title == "시험 종일 수정됨" && $0.location == "회의실" && $0.isAllDay },
               "제목·장소만 바꾸면 종일 시간은 그대로")
 
         let offMidnightStart = update(["start": "2027-01-21T09:00:00+09:00"])
         print("종일 일정 시작만 자정 아닌 값 결과: ok=\(offMidnightStart["ok"] ?? "없음") "
               + "error=\(offMidnightStart["error"] ?? "없음")")
         check(offMidnightStart["error"] as? String == "bad_request"
-              && stored()?.startDate == RelayTime.parse("2027-01-21T00:00:00+09:00"),
+              && stored { $0.startDate == RelayTime.parse("2027-01-21T00:00:00+09:00") },
               "기존 종일 값과 합쳐 자정이 아니면 bad_request, 저장 안 함")
 
         let removed = send([["op": "delete", "event_id": eventID]])[0]
@@ -294,7 +304,7 @@ struct LiveSaveTest {
         }
         seriesID = series.eventIdentifier
         guard let seriesID, !seriesID.isEmpty,
-              EKEventStore().event(withIdentifier: seriesID)?.calendar?.calendarIdentifier == temporaryID else {
+              temporaryEvent(seriesID, { _ in true }) == true else {
             print("반복 일정의 id가 임시 캘린더 일정이 아니어서 수정·삭제 전에 멈춥니다.")
             print("실제 저장 시험 실패 \(failures + 1)건")
             return false
