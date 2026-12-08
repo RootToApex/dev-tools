@@ -67,6 +67,13 @@ struct RelayTests {
         assert(merge(EventChanges(start: RelayTime.parse("2026-12-04T09:00:00+09:00")!), allDayNow) == nil)
         assert(EventChanges().isEmpty && !EventChanges(location: .some(nil)).isEmpty
                && !EventChanges(notes: "메모").isEmpty)
+        // 회차 고르기: 시간 회차는 시작이 같아야 하고, 종일 회차는 그날 KST 자정과 비교한다.
+        assert(RelayTime.isOccurrence(start: ten, allDay: false, at: ten))
+        assert(!RelayTime.isOccurrence(start: ten.addingTimeInterval(1), allDay: false, at: ten))
+        assert(!RelayTime.isOccurrence(start: ten, allDay: false, at: dayStart))
+        assert(RelayTime.isOccurrence(start: dayStart, allDay: true, at: dayStart))
+        assert(RelayTime.isOccurrence(start: ten, allDay: true, at: dayStart))
+        assert(!RelayTime.isOccurrence(start: dayStart, allDay: true, at: nextMidnight))
         let startTime = RelayTime.parse(baseTime)!
         let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
@@ -99,6 +106,10 @@ struct RelayTests {
         var logs: [String] = []
         var handled: [String] = []
         var updates: [String: EventChanges] = [:]
+        var occurrences: [String] = []
+        func note(_ eventID: String, _ occurrence: Date?) {
+            occurrences.append(eventID + " " + (occurrence.map(RelayTime.format) ?? "회차 없음"))
+        }
         let queue = RequestQueue(root: root, log: { logs.append($0) })
         let handle: (RelayRequest.Operation) -> RelayReply = { operation in
             switch operation {
@@ -115,13 +126,16 @@ struct RelayTests {
                 handled.append(title)
                 return .event(["title": title, "start": RelayTime.format(start),
                                "end": RelayTime.format(end), "all_day": allDay, "calendar": "테스트"])
-            case .update(let eventID, let changes):
+            case .update(let eventID, let occurrence, let changes):
                 handled.append("update " + eventID)
                 updates[eventID] = changes
+                note(eventID, occurrence)
+                if eventID == "반복 일정" && occurrence == nil { return .failure(.occurrenceRequired) }
                 return .event(["id": eventID, "title": changes.title ?? "그대로", "start": baseTime,
                                "end": "2026-11-29T13:00:00+09:00", "all_day": false, "calendar": "테스트"])
-            case .delete(let eventID):
+            case .delete(let eventID, let occurrence):
                 handled.append("delete " + eventID)
+                note(eventID, occurrence)
                 if eventID == "없는 일정" { return .failure(.notFound) }
                 if eventID == "읽기 전용 일정" { return .failure(.calendarReadonly) }
                 return .deleted(["id": eventID, "title": "지운 일정", "start": baseTime,
@@ -261,6 +275,44 @@ struct RelayTests {
             let detail = failure["detail"] as? String
             assert(detail?.isEmpty == false && detail?.contains("\n") == false)
         }
+        assert(occurrences.allSatisfy { $0.hasSuffix(" 회차 없음") })
+        occurrences.removeAll()
+
+        // 반복 회차 occurrence_start 해석과 오류.
+        handled.removeAll()
+        let third = "00000000" + "0000" + "4000" + "a000" + "00000000000"
+        let pickUpdate = third + "0", pickDelete = third + "1", needOccurrence = third + "2"
+        let utcOccurrence = third + "3", nullOccurrence = third + "4", numberOccurrence = third + "5"
+        let occurrenceOnly = third + "6"
+        try write(pickUpdate, "update", created: at(10), extra: [
+            "event_id": "반복 일정", "occurrence_start": "2026-12-08T10:00:00.000+09:00", "title": "둘째 회차"])
+        try write(pickDelete, "delete", created: at(11), extra: [
+            "event_id": "반복 삭제", "occurrence_start": "2026-12-15T00:00:00+09:00"])
+        try write(needOccurrence, "update", created: at(12), extra: ["event_id": "반복 일정", "title": "회차 없음"])
+        try write(utcOccurrence, "delete", extra: ["event_id": "반복 일정", "occurrence_start": "2026-12-08T01:00:00Z"])
+        try write(nullOccurrence, "update", extra: [
+            "event_id": "반복 일정", "occurrence_start": NSNull(), "title": "제목"])
+        try write(numberOccurrence, "delete", extra: ["event_id": "반복 일정", "occurrence_start": 1])
+        try write(occurrenceOnly, "update", extra: [
+            "event_id": "반복 일정", "occurrence_start": "2026-12-08T10:00:00+09:00"])
+        queue.poll(now: now, hasPermission: { true }, handle: handle)
+        assert(handled == ["update 반복 일정", "delete 반복 삭제", "update 반복 일정"])
+        assert(occurrences == ["반복 일정 2026-12-08T10:00:00.000+09:00", "반복 삭제 2026-12-15T00:00:00.000+09:00",
+                               "반복 일정 회차 없음"])
+        let picked = try result(pickUpdate)
+        assert(picked["ok"] as? Bool == true
+               && (picked["event"] as? [String: Any])?["title"] as? String == "둘째 회차")
+        let pickedDelete = try result(pickDelete)
+        assert(pickedDelete["ok"] as? Bool == true)
+        let needed = try result(needOccurrence)
+        assert(needed["ok"] as? Bool == false && needed["error"] as? String == "bad_request"
+               && needed["detail"] as? String == "반복 일정은 바꿀 회차의 시작 시각이 필요합니다.")
+        for id in [utcOccurrence, nullOccurrence, numberOccurrence, occurrenceOnly] {
+            let failure = try result(id)
+            assert(failure["ok"] as? Bool == false && failure["error"] as? String == "bad_request"
+                   && failure["detail"] as? String == "요청의 필수 항목이 없거나 형식이 올바르지 않습니다.")
+        }
+
         let left = try files.contentsOfDirectory(atPath: requests.path)
         assert(Set(left) == Set(["bad", ".tmp-unpublished"]))
 

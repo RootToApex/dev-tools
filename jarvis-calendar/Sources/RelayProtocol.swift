@@ -45,6 +45,14 @@ enum RelayTime {
         calendar.timeZone = zone
         return calendar.startOfDay(for: date) == date
     }
+
+    /// 반복 일정의 회차가 요청의 occurrence_start와 같은지. 종일 회차는 그날 KST 자정과 비교한다.
+    static func isOccurrence(start: Date, allDay: Bool, at occurrence: Date) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let own = allDay ? calendar.startOfDay(for: start) : start
+        return abs(own.timeIntervalSince(occurrence)) < 0.001
+    }
 }
 
 /// 같은 일정인지 가리는 값. 종일 일정의 종료는 EventKit의 23:59:59를 다음 날 자정으로 맞춰 비교한다.
@@ -107,8 +115,8 @@ struct RelayRequest: Decodable {
         case list(start: Date, end: Date)
         case add(title: String, start: Date, end: Date, allDay: Bool,
                  calendar: String?, location: String?, notes: String?)
-        case update(eventID: String, changes: EventChanges)
-        case delete(eventID: String)
+        case update(eventID: String, occurrence: Date?, changes: EventChanges)
+        case delete(eventID: String, occurrence: Date?)
     }
 
     private enum Key: String, CodingKey {
@@ -116,6 +124,7 @@ struct RelayRequest: Decodable {
         case createdAt = "created_at"
         case allDay = "all_day"
         case eventID = "event_id"
+        case occurrenceStart = "occurrence_start"
     }
 
     private enum Name: String, Decodable {
@@ -151,13 +160,14 @@ struct RelayRequest: Decodable {
             case .update, .delete:
                 let eventID = try fields.decode(String.self, forKey: .eventID)
                 guard (1...512).contains(eventID.count) else { throw RelayError.badRequest }
-                guard name == .update else {
-                    operation = .success(.delete(eventID: eventID))
-                    return
-                }
                 // 빠진 칸은 그대로 두고, 들어온 칸은 null이면 안 되는 형식(location·notes만 null 허용)으로 읽는다.
                 func given<T: Decodable>(_ type: T.Type, _ key: Key) throws -> T? {
                     fields.contains(key) ? try fields.decode(type, forKey: key) : nil
+                }
+                let occurrence = try given(Date.self, .occurrenceStart)
+                guard name == .update else {
+                    operation = .success(.delete(eventID: eventID, occurrence: occurrence))
+                    return
                 }
                 let changes = EventChanges(
                     title: try given(String.self, .title),
@@ -168,7 +178,7 @@ struct RelayRequest: Decodable {
                     notes: try given(String?.self, .notes)
                 )
                 guard !changes.isEmpty else { throw RelayError.badRequest }
-                operation = .success(.update(eventID: eventID, changes: changes))
+                operation = .success(.update(eventID: eventID, occurrence: occurrence, changes: changes))
                 return
             case .list, .add:
                 break
@@ -200,19 +210,34 @@ struct RelayRequest: Decodable {
     }
 }
 
-enum RelayError: String, Error {
-    case noPermission = "no_permission"
-    case badRequest = "bad_request"
-    case calendarNotFound = "calendar_not_found"
-    case calendarReadonly = "calendar_readonly"
-    case notFound = "not_found"
-    case tooWide = "too_wide"
-    case internalError = "internal"
+enum RelayError: Error {
+    case noPermission
+    case badRequest
+    /// 반복 일정인데 occurrence_start가 없다. 코드는 bad_request, 설명만 다르다.
+    case occurrenceRequired
+    case calendarNotFound
+    case calendarReadonly
+    case notFound
+    case tooWide
+    case internalError
+
+    var code: String {
+        switch self {
+        case .noPermission: return "no_permission"
+        case .badRequest, .occurrenceRequired: return "bad_request"
+        case .calendarNotFound: return "calendar_not_found"
+        case .calendarReadonly: return "calendar_readonly"
+        case .notFound: return "not_found"
+        case .tooWide: return "too_wide"
+        case .internalError: return "internal"
+        }
+    }
 
     var detail: String {
         switch self {
         case .noPermission: return "캘린더 전체 접근 권한이 없습니다."
         case .badRequest: return "요청의 필수 항목이 없거나 형식이 올바르지 않습니다."
+        case .occurrenceRequired: return "반복 일정은 바꿀 회차의 시작 시각이 필요합니다."
         case .calendarNotFound: return "지정한 캘린더를 찾을 수 없습니다."
         case .calendarReadonly: return "읽기 전용 캘린더라 일정을 추가·수정·삭제할 수 없습니다."
         case .notFound: return "지정한 일정을 찾을 수 없습니다."
@@ -230,7 +255,7 @@ enum RelayReply {
     case failure(RelayError)
 
     var logMessage: String {
-        if case .failure(let error) = self { return "요청 실패 " + error.rawValue }
+        if case .failure(let error) = self { return "요청 실패 " + error.code }
         return "요청 성공"
     }
 
@@ -247,7 +272,7 @@ enum RelayReply {
             fields["deleted"] = event
         case .failure(let error):
             fields["ok"] = false
-            fields["error"] = error.rawValue
+            fields["error"] = error.code
             fields["detail"] = error.detail
         }
         return try JSONSerialization.data(withJSONObject: fields)

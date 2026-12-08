@@ -67,6 +67,7 @@ struct LiveSaveTest {
             if !passed { failures += 1 }
         }
 
+        var seriesID: String?
         defer {
             try? FileManager.default.removeItem(at: root)
             do {
@@ -78,6 +79,10 @@ struct LiveSaveTest {
                 $0.calendarIdentifier == temporaryID || $0.title == name
             }.count
             print("임시 캘린더 삭제 확인: 같은 식별자·이름의 캘린더 \(remaining)개 남음")
+            if let seriesID {
+                let left = EKEventStore().event(withIdentifier: seriesID) == nil ? "없음" : "남음"
+                print("임시 캘린더 삭제 확인: 시험 반복 일정 \(left)")
+            }
         }
 
         let visible = EKEventStore().calendars(for: .event).filter { $0.title == name }
@@ -186,6 +191,7 @@ struct LiveSaveTest {
               "거절한 요청은 저장하지 않음(일정 \(saved.count)개)")
 
         // 같은 요청을 거듭 보내면 처음 넣은 일정의 id를 그대로 돌려준다.
+        check((first[2]["event"] as? [String: Any])?["recurring"] as? Bool == false, "반복 아닌 add 결과 recurring=false")
         let firstID = (first[0]["event"] as? [String: Any])?["id"] as? String
         let againID = (again[0]["event"] as? [String: Any])?["id"] as? String
         check(firstID?.isEmpty == false && firstID == againID, "같은 요청을 거듭 보내도 같은 id")
@@ -263,6 +269,93 @@ struct LiveSaveTest {
               "삭제한 id로 수정·삭제하면 not_found")
         saved = events()
         check(saved.count == 3, "수정·삭제 뒤 임시 캘린더 일정 \(saved.count)개(기대 3개)")
+
+        // 반복 일정: 임시 캘린더에 주 1회 3회 반복 일정을 EventKit으로 직접 만들고 회차를 골라 수정·삭제한다.
+        let writer = EKEventStore()
+        guard let home = writer.calendar(withIdentifier: temporaryID) else {
+            print("임시 캘린더를 다시 찾지 못해 반복 시험 전에 멈춥니다.")
+            print("실제 저장 시험 실패 \(failures + 1)건")
+            return false
+        }
+        let series = EKEvent(eventStore: writer)
+        series.calendar = home
+        series.title = "시험 반복"
+        series.startDate = RelayTime.parse("2027-02-01T10:00:00+09:00")!
+        series.endDate = RelayTime.parse("2027-02-01T11:00:00+09:00")!
+        series.timeZone = RelayTime.zone
+        series.addRecurrenceRule(EKRecurrenceRule(
+            recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(occurrenceCount: 3)))
+        do {
+            try writer.save(series, span: .futureEvents, commit: true)
+        } catch {
+            print("반복 일정을 만들지 못해 멈춥니다.")
+            print("실제 저장 시험 실패 \(failures + 1)건")
+            return false
+        }
+        seriesID = series.eventIdentifier
+        guard let seriesID, !seriesID.isEmpty,
+              EKEventStore().event(withIdentifier: seriesID)?.calendar?.calendarIdentifier == temporaryID else {
+            print("반복 일정의 id가 임시 캘린더 일정이 아니어서 수정·삭제 전에 멈춥니다.")
+            print("실제 저장 시험 실패 \(failures + 1)건")
+            return false
+        }
+
+        /// 임시 캘린더 안의 시험 반복 회차(제목, 시작)를 시작 순으로.
+        func seriesOccurrences() -> [String] {
+            let reader = EKEventStore()
+            guard let calendar = reader.calendar(withIdentifier: temporaryID) else { return [] }
+            let range = reader.predicateForEvents(
+                withStart: RelayTime.parse("2027-02-01T00:00:00+09:00")!,
+                end: RelayTime.parse("2027-02-16T00:00:00+09:00")!, calendars: [calendar])
+            return reader.events(matching: range).filter { ($0.title ?? "").hasPrefix("시험 반복") }
+                .sorted { $0.startDate < $1.startDate }
+                .map { ($0.title ?? "") + " " + RelayTime.format($0.startDate) }
+        }
+        func changeSeries(_ op: String, _ fields: [String: Any]) -> [String: Any] {
+            var request = fields
+            request["op"] = op
+            request["event_id"] = seriesID
+            return send([request])[0]
+        }
+
+        let seriesList = send([["op": "list", "start": "2027-02-01T00:00:00+09:00",
+                                "end": "2027-02-16T00:00:00+09:00"]])[0]
+        let listedSeries = (seriesList["events"] as? [[String: Any]] ?? []).filter { $0["id"] as? String == seriesID }
+        check(listedSeries.count == 3 && listedSeries.allSatisfy { $0["recurring"] as? Bool == true }
+              && listedSeries.compactMap { $0["start"] as? String } == [
+                "2027-02-01T10:00:00.000+09:00", "2027-02-08T10:00:00.000+09:00", "2027-02-15T10:00:00.000+09:00"],
+              "list 결과에 반복 회차 3개, 같은 id, recurring=true (\(listedSeries.count)개)")
+
+        let noOccurrence = changeSeries("update", ["title": "시험 반복 회차 없음"])
+        print("회차 없이 반복 일정 수정 결과: \(noOccurrence["error"] ?? "없음") \(noOccurrence["detail"] ?? "없음")")
+        check(noOccurrence["error"] as? String == "bad_request"
+              && noOccurrence["detail"] as? String == "반복 일정은 바꿀 회차의 시작 시각이 필요합니다.",
+              "회차 없이 반복 일정을 수정하면 bad_request")
+
+        let wrongOccurrence = changeSeries("delete", ["occurrence_start": "2027-02-01T10:30:00.000+09:00"])
+        check(wrongOccurrence["error"] as? String == "not_found", "없는 회차 시각이면 not_found")
+
+        let secondChanged = changeSeries("update", [
+            "occurrence_start": "2027-02-08T10:00:00.000+09:00", "title": "시험 반복 둘째 수정",
+            "start": "2027-02-08T13:00:00+09:00", "end": "2027-02-08T14:00:00+09:00"])
+        expectEvent(secondChanged, "둘째 회차 수정", start: "2027-02-08T13:00:00.000+09:00",
+                    end: "2027-02-08T14:00:00.000+09:00", allDay: false)
+        var occurrencesNow = seriesOccurrences()
+        print("둘째 회차 수정 뒤: \(occurrencesNow)")
+        check(occurrencesNow == ["시험 반복 2027-02-01T10:00:00.000+09:00",
+                                 "시험 반복 둘째 수정 2027-02-08T13:00:00.000+09:00",
+                                 "시험 반복 2027-02-15T10:00:00.000+09:00"], "둘째 회차만 바뀌고 첫째·셋째 그대로")
+
+        let thirdRemoved = changeSeries("delete", ["occurrence_start": "2027-02-15T10:00:00.000+09:00"])
+        let thirdEvent = thirdRemoved["deleted"] as? [String: Any]
+        check(thirdRemoved["ok"] as? Bool == true && thirdEvent?["start"] as? String == "2027-02-15T10:00:00.000+09:00",
+              "셋째 회차 삭제 결과")
+        occurrencesNow = seriesOccurrences()
+        print("셋째 회차 삭제 뒤: \(occurrencesNow)")
+        check(occurrencesNow == ["시험 반복 2027-02-01T10:00:00.000+09:00",
+                                 "시험 반복 둘째 수정 2027-02-08T13:00:00.000+09:00"], "셋째만 지워지고 2회차 남음")
+        let thirdAgain = changeSeries("delete", ["occurrence_start": "2027-02-15T10:00:00.000+09:00"])
+        check(thirdAgain["error"] as? String == "not_found", "지운 회차를 다시 지우면 not_found")
 
         print(failures == 0 ? "실제 저장 시험 통과" : "실제 저장 시험 실패 \(failures)건")
         return failures == 0

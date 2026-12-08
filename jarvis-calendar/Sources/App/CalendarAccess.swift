@@ -36,7 +36,7 @@ final class CalendarAccess {
             return .events(store.events(matching: predicate).sorted {
                 $0.startDate < $1.startDate
             }.map { event in
-                var fields = eventFields(event)
+                var fields = listedFields(event)
                 fields["location"] = event.location.map { $0 as Any } ?? NSNull()
                 return fields
             })
@@ -58,7 +58,7 @@ final class CalendarAccess {
             if let same = store.events(matching: nearby).first(where: {
                 EventKey(title: $0.title ?? "", start: $0.startDate, end: $0.endDate, allDay: $0.isAllDay) == wanted
             }) {
-                return .event(eventFields(same))
+                return .event(listedFields(same))
             }
 
             let event = EKEvent(eventStore: store)
@@ -73,13 +73,13 @@ final class CalendarAccess {
             event.notes = notes
             do {
                 try store.save(event, span: .thisEvent)
-                return .event(eventFields(event))
+                return .event(listedFields(event))
             } catch {
                 return .failure(hasFullAccess ? .internalError : .noPermission)
             }
-        case .update(let eventID, let changes):
+        case .update(let eventID, let occurrence, let changes):
             let event: EKEvent
-            switch writableEvent(eventID) {
+            switch writableEvent(eventID, occurrence) {
             case .success(let found): event = found
             case .failure(let error): return .failure(error)
             }
@@ -109,9 +109,9 @@ final class CalendarAccess {
             } catch {
                 return .failure(hasFullAccess ? .internalError : .noPermission)
             }
-        case .delete(let eventID):
+        case .delete(let eventID, let occurrence):
             let event: EKEvent
-            switch writableEvent(eventID) {
+            switch writableEvent(eventID, occurrence) {
             case .success(let found): event = found
             case .failure(let error): return .failure(error)
             }
@@ -127,10 +127,33 @@ final class CalendarAccess {
     }
 
     /// id로 일정을 찾는다. 없으면 not_found, 읽기 전용 캘린더의 일정이면 calendar_readonly.
-    private func writableEvent(_ eventID: String) -> Result<EKEvent, RelayError> {
-        guard let event = store.event(withIdentifier: eventID) else { return .failure(.notFound) }
-        guard event.calendar?.allowsContentModifications == true else { return .failure(.calendarReadonly) }
+    /// event(withIdentifier:)는 반복 일정의 첫 회차를 주므로, 반복 일정은 occurrence_start의 회차를 다시 찾는다.
+    private func writableEvent(_ eventID: String, _ occurrence: Date?) -> Result<EKEvent, RelayError> {
+        guard let found = store.event(withIdentifier: eventID) else { return .failure(.notFound) }
+        guard let calendar = found.calendar, calendar.allowsContentModifications else {
+            return .failure(.calendarReadonly)
+        }
+        guard isRecurring(found) else { return .success(found) }
+        guard let occurrence else { return .failure(.occurrenceRequired) }
+        let around = store.predicateForEvents(withStart: occurrence.addingTimeInterval(-86_400),
+                                              end: occurrence.addingTimeInterval(86_400), calendars: [calendar])
+        guard let event = store.events(matching: around).first(where: {
+            $0.eventIdentifier == eventID
+                && RelayTime.isOccurrence(start: $0.startDate, allDay: $0.isAllDay, at: occurrence)
+        }) else { return .failure(.notFound) }
         return .success(event)
+    }
+
+    /// 회차를 따로 고친 반복 일정(분리된 회차)도 반복 일정으로 본다.
+    private func isRecurring(_ event: EKEvent) -> Bool {
+        event.hasRecurrenceRules || event.isDetached
+    }
+
+    /// list·add 결과: 일정 칸에 반복 여부를 더한다.
+    private func listedFields(_ event: EKEvent) -> [String: Any] {
+        var fields = eventFields(event)
+        fields["recurring"] = isRecurring(event)
+        return fields
     }
 
     private func eventFields(_ event: EKEvent) -> [String: Any] {
