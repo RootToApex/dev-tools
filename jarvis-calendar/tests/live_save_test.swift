@@ -75,13 +75,19 @@ struct LiveSaveTest {
             } catch {
                 print("임시 캘린더 삭제 실패")
             }
-            let remaining = EKEventStore().calendars(for: .event).filter {
-                $0.calendarIdentifier == temporaryID || $0.title == name
-            }.count
-            print("임시 캘린더 삭제 확인: 같은 식별자·이름의 캘린더 \(remaining)개 남음")
-            if let seriesID {
-                let left = EKEventStore().event(withIdentifier: seriesID) == nil ? "없음" : "남음"
-                print("임시 캘린더 삭제 확인: 시험 반복 일정 \(left)")
+            // 생성 저장소와 새 저장소 양쪽으로 센다. 새 저장소가 캘린더를 하나도 못 읽으면 그 수는 믿지 않는다.
+            let reader = EKEventStore()
+            withExtendedLifetime(reader) {
+                let readable = !reader.calendars(for: .event).isEmpty
+                let remaining = [store, reader].map { kit in
+                    kit.calendars(for: .event).filter { $0.calendarIdentifier == temporaryID || $0.title == name }.count
+                }.max() ?? 0
+                print("임시 캘린더 삭제 확인: 같은 식별자·이름의 캘린더 \(remaining)개 남음"
+                      + (readable ? "" : " (새 저장소가 캘린더를 읽지 못해 생성 저장소로만 셈)"))
+                if let seriesID {
+                    let found = store.event(withIdentifier: seriesID) != nil || reader.event(withIdentifier: seriesID) != nil
+                    print("임시 캘린더 삭제 확인: 시험 반복 일정 \(found ? "남음" : "없음")")
+                }
             }
         }
 
@@ -101,9 +107,12 @@ struct LiveSaveTest {
             return false
         }
 
-        /// 중계 재시작을 흉내 내도록 부를 때마다 새 큐와 새 EventKit 저장소를 쓴다. op가 없으면 add로 보낸다.
+        /// 운영 중계처럼 EventKit 저장소 하나를 계속 쓴다. 한 프로세스에서 새 저장소로 저장을 거듭하면
+        /// 어느 순간부터 새로 만든 저장소가 캘린더를 하나도 못 읽는다(같은 저장소로 거듭 저장하면 그대로).
+        /// 중계 재시작은 부를 때마다 새 큐로 흉내 낸다. op가 없으면 add로 보낸다.
+        let relayStore = EKEventStore()
         func send(_ requests: [[String: Any]]) -> [[String: Any]] {
-            let access = CalendarAccess(store: EKEventStore())
+            let access = CalendarAccess(store: relayStore)
             let queue = RequestQueue(root: root, log: { print("중계 로그: " + $0) })
             var ids: [String] = []
             for (offset, fields) in requests.enumerated() {
@@ -270,7 +279,8 @@ struct LiveSaveTest {
               && removedEvent?["title"] as? String == "시험 종일 수정됨"
               && removedEvent?["start"] as? String == "2027-01-21T00:00:00.000+09:00"
               && removedEvent?["end"] as? String == "2027-01-22T00:00:00.000+09:00", "삭제 결과의 id·제목·시작·종료")
-        check(EKEventStore().event(withIdentifier: eventID) == nil, "삭제한 일정이 남아 있지 않음")
+        check(relayStore.event(withIdentifier: eventID) == nil && EKEventStore().event(withIdentifier: eventID) == nil,
+              "삭제한 일정이 남아 있지 않음")
 
         let missingUpdate = update(["title": "시험 없음"])
         let missingDelete = send([["op": "delete", "event_id": eventID]])[0]
@@ -281,13 +291,12 @@ struct LiveSaveTest {
         check(saved.count == 3, "수정·삭제 뒤 임시 캘린더 일정 \(saved.count)개(기대 3개)")
 
         // 반복 일정: 임시 캘린더에 주 1회 3회 반복 일정을 EventKit으로 직접 만들고 회차를 골라 수정·삭제한다.
-        let writer = EKEventStore()
-        guard let home = writer.calendar(withIdentifier: temporaryID) else {
+        guard let home = store.calendar(withIdentifier: temporaryID) else {
             print("임시 캘린더를 다시 찾지 못해 반복 시험 전에 멈춥니다.")
             print("실제 저장 시험 실패 \(failures + 1)건")
             return false
         }
-        let series = EKEvent(eventStore: writer)
+        let series = EKEvent(eventStore: store)
         series.calendar = home
         series.title = "시험 반복"
         series.startDate = RelayTime.parse("2027-02-01T10:00:00+09:00")!
@@ -296,7 +305,7 @@ struct LiveSaveTest {
         series.addRecurrenceRule(EKRecurrenceRule(
             recurrenceWith: .weekly, interval: 1, end: EKRecurrenceEnd(occurrenceCount: 3)))
         do {
-            try writer.save(series, span: .futureEvents, commit: true)
+            try store.save(series, span: .futureEvents, commit: true)
         } catch {
             print("반복 일정을 만들지 못해 멈춥니다.")
             print("실제 저장 시험 실패 \(failures + 1)건")
