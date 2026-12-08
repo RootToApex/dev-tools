@@ -2,7 +2,8 @@ import EventKit
 import Foundation
 
 /// 실제 EventKit 저장 시험. 임시 캘린더를 만들어 그 안에만 쓰고, 끝나면 실패해도 임시 캘린더를 지운다.
-/// 요청은 요청 프로그램과 같은 JSON 파일로 임시 공유 폴더에 넣고 RequestQueue와 CalendarAccess의 add 경로로 처리한다.
+/// 요청은 요청 프로그램과 같은 JSON 파일로 임시 공유 폴더에 넣고 RequestQueue와 CalendarAccess의 add·list·update·delete 경로로 처리한다.
+/// update·delete는 이 시험이 임시 캘린더에 넣은 일정의 id만 쓰고, 보내기 전에 그 id가 임시 캘린더 일정인지 확인한다.
 @main
 struct LiveSaveTest {
     static func main() {
@@ -95,7 +96,7 @@ struct LiveSaveTest {
             return false
         }
 
-        /// 중계 재시작을 흉내 내도록 부를 때마다 새 큐와 새 EventKit 저장소를 쓴다.
+        /// 중계 재시작을 흉내 내도록 부를 때마다 새 큐와 새 EventKit 저장소를 쓴다. op가 없으면 add로 보낸다.
         func send(_ requests: [[String: Any]]) -> [[String: Any]] {
             let access = CalendarAccess(store: EKEventStore())
             let queue = RequestQueue(root: root, log: { print("중계 로그: " + $0) })
@@ -105,9 +106,11 @@ struct LiveSaveTest {
                 ids.append(id)
                 var payload: [String: Any] = [
                     "v": 1, "id": id, "op": "add",
-                    "created_at": RelayTime.format(Date().addingTimeInterval(Double(offset) / 1000)),
-                    "calendar": name, "location": NSNull(), "notes": NSNull()
+                    "created_at": RelayTime.format(Date().addingTimeInterval(Double(offset) / 1000))
                 ]
+                if fields["op"] == nil {
+                    payload.merge(["calendar": name, "location": NSNull(), "notes": NSNull()]) { $1 }
+                }
                 payload.merge(fields) { $1 }
                 let file = root.appendingPathComponent("requests/" + id + ".json")
                 try? JSONSerialization.data(withJSONObject: payload).write(to: file)
@@ -181,6 +184,85 @@ struct LiveSaveTest {
         saved = events()
         check(saved.count == 3 && !saved.contains { $0.title == "시험 자정 아님" },
               "거절한 요청은 저장하지 않음(일정 \(saved.count)개)")
+
+        // 같은 요청을 거듭 보내면 처음 넣은 일정의 id를 그대로 돌려준다.
+        let firstID = (first[0]["event"] as? [String: Any])?["id"] as? String
+        let againID = (again[0]["event"] as? [String: Any])?["id"] as? String
+        check(firstID?.isEmpty == false && firstID == againID, "같은 요청을 거듭 보내도 같은 id")
+
+        // 수정·삭제: 이 시험이 넣은 일정의 id만 쓴다.
+        let target: [String: Any] = ["title": "시험 수정 대상", "all_day": false,
+                                     "start": "2027-01-20T10:00:00+09:00", "end": "2027-01-20T11:00:00+09:00"]
+        let added = send([target])[0]
+        expectEvent(added, "수정 대상 추가", start: "2027-01-20T10:00:00.000+09:00",
+                    end: "2027-01-20T11:00:00.000+09:00", allDay: false)
+        guard let eventID = (added["event"] as? [String: Any])?["id"] as? String, !eventID.isEmpty,
+              EKEventStore().event(withIdentifier: eventID)?.calendar?.calendarIdentifier == temporaryID else {
+            print("추가한 일정의 id가 임시 캘린더 일정이 아니어서 수정·삭제 전에 멈춥니다.")
+            print("실제 저장 시험 실패 \(failures + 1)건")
+            return false
+        }
+
+        let listed = send([["op": "list", "start": "2027-01-20T00:00:00+09:00",
+                            "end": "2027-01-21T00:00:00+09:00"]])[0]
+        let listedIDs = (listed["events"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        check(listed["ok"] as? Bool == true && listedIDs.contains(eventID), "list 결과에 추가한 일정의 id")
+
+        func stored() -> EKEvent? {
+            let event = EKEventStore().event(withIdentifier: eventID)
+            return event?.calendar?.calendarIdentifier == temporaryID ? event : nil
+        }
+        func update(_ fields: [String: Any]) -> [String: Any] {
+            var request = fields
+            request["op"] = "update"
+            request["event_id"] = eventID
+            return send([request])[0]
+        }
+
+        let retimed = update(["title": "시험 수정됨", "start": "2027-01-20T14:00:00+09:00",
+                              "end": "2027-01-20T15:30:00+09:00"])
+        expectEvent(retimed, "제목·시간 수정", start: "2027-01-20T14:00:00.000+09:00",
+                    end: "2027-01-20T15:30:00.000+09:00", allDay: false)
+        let retimedEvent = retimed["event"] as? [String: Any]
+        check(retimedEvent?["id"] as? String == eventID && retimedEvent?["title"] as? String == "시험 수정됨"
+              && stored()?.title == "시험 수정됨", "제목 수정이 저장되고 id가 그대로")
+
+        let toAllDay = update(["all_day": true, "start": "2027-01-21T00:00:00+09:00",
+                               "end": "2027-01-22T00:00:00+09:00"])
+        expectEvent(toAllDay, "종일로 전환", start: "2027-01-21T00:00:00.000+09:00",
+                    end: "2027-01-22T00:00:00.000+09:00", allDay: true)
+        check(stored()?.isAllDay == true, "종일 전환이 저장됨")
+
+        let renamed = update(["title": "시험 종일 수정됨", "location": "회의실"])
+        expectEvent(renamed, "종일 일정 제목만 수정", start: "2027-01-21T00:00:00.000+09:00",
+                    end: "2027-01-22T00:00:00.000+09:00", allDay: true)
+        check(stored()?.title == "시험 종일 수정됨" && stored()?.location == "회의실" && stored()?.isAllDay == true,
+              "제목·장소만 바꾸면 종일 시간은 그대로")
+
+        let offMidnightStart = update(["start": "2027-01-21T09:00:00+09:00"])
+        print("종일 일정 시작만 자정 아닌 값 결과: ok=\(offMidnightStart["ok"] ?? "없음") "
+              + "error=\(offMidnightStart["error"] ?? "없음")")
+        check(offMidnightStart["error"] as? String == "bad_request"
+              && stored()?.startDate == RelayTime.parse("2027-01-21T00:00:00+09:00"),
+              "기존 종일 값과 합쳐 자정이 아니면 bad_request, 저장 안 함")
+
+        let removed = send([["op": "delete", "event_id": eventID]])[0]
+        let removedEvent = removed["deleted"] as? [String: Any]
+        print("삭제 결과: ok=\(removed["ok"] ?? "없음") start=\(removedEvent?["start"] ?? "없음") "
+              + "end=\(removedEvent?["end"] ?? "없음")")
+        check(removed["ok"] as? Bool == true && removedEvent?["id"] as? String == eventID
+              && removedEvent?["title"] as? String == "시험 종일 수정됨"
+              && removedEvent?["start"] as? String == "2027-01-21T00:00:00.000+09:00"
+              && removedEvent?["end"] as? String == "2027-01-22T00:00:00.000+09:00", "삭제 결과의 id·제목·시작·종료")
+        check(EKEventStore().event(withIdentifier: eventID) == nil, "삭제한 일정이 남아 있지 않음")
+
+        let missingUpdate = update(["title": "시험 없음"])
+        let missingDelete = send([["op": "delete", "event_id": eventID]])[0]
+        print("삭제 뒤 수정·삭제 결과: \(missingUpdate["error"] ?? "없음") \(missingDelete["error"] ?? "없음")")
+        check(missingUpdate["error"] as? String == "not_found" && missingDelete["error"] as? String == "not_found",
+              "삭제한 id로 수정·삭제하면 not_found")
+        saved = events()
+        check(saved.count == 3, "수정·삭제 뒤 임시 캘린더 일정 \(saved.count)개(기대 3개)")
 
         print(failures == 0 ? "실제 저장 시험 통과" : "실제 저장 시험 실패 \(failures)건")
         return failures == 0

@@ -77,11 +77,65 @@ final class CalendarAccess {
             } catch {
                 return .failure(hasFullAccess ? .internalError : .noPermission)
             }
+        case .update(let eventID, let changes):
+            let event: EKEvent
+            switch writableEvent(eventID) {
+            case .success(let found): event = found
+            case .failure(let error): return .failure(error)
+            }
+            let current = EventKey(title: event.title ?? "", start: event.startDate,
+                                   end: event.endDate, allDay: event.isAllDay)
+            guard let wanted = try? changes.merged(onto: current) else { return .failure(.badRequest) }
+            if changes.title != nil {
+                event.title = wanted.title
+            }
+            if changes.changesTime {
+                event.startDate = wanted.start
+                event.endDate = wanted.end
+                // 종일 일정에 시간대를 지정하면 EventKit이 종일 표시를 푼다.
+                event.timeZone = wanted.allDay ? nil : RelayTime.zone
+                event.isAllDay = wanted.allDay
+            }
+            if let location = changes.location {
+                event.location = location
+            }
+            if let notes = changes.notes {
+                event.notes = notes
+            }
+            do {
+                // 반복 일정은 이 한 번만 바꾼다.
+                try store.save(event, span: .thisEvent)
+                return .event(eventFields(event))
+            } catch {
+                return .failure(hasFullAccess ? .internalError : .noPermission)
+            }
+        case .delete(let eventID):
+            let event: EKEvent
+            switch writableEvent(eventID) {
+            case .success(let found): event = found
+            case .failure(let error): return .failure(error)
+            }
+            let deleted = eventFields(event).filter { ["id", "title", "start", "end"].contains($0.key) }
+            do {
+                // 반복 일정은 이 한 번만 지운다.
+                try store.remove(event, span: .thisEvent)
+                return .deleted(deleted)
+            } catch {
+                return .failure(hasFullAccess ? .internalError : .noPermission)
+            }
         }
+    }
+
+    /// id로 일정을 찾는다. 없으면 not_found, 읽기 전용 캘린더의 일정이면 calendar_readonly.
+    private func writableEvent(_ eventID: String) -> Result<EKEvent, RelayError> {
+        guard let event = store.event(withIdentifier: eventID) else { return .failure(.notFound) }
+        guard event.calendar?.allowsContentModifications == true else { return .failure(.calendarReadonly) }
+        return .success(event)
     }
 
     private func eventFields(_ event: EKEvent) -> [String: Any] {
         [
+            "id": event.eventIdentifier ?? "",
             "title": event.title ?? "",
             "start": RelayTime.format(event.startDate),
             "end": RelayTime.format(event.isAllDay ? RelayTime.allDayEnd(event.endDate) : event.endDate),

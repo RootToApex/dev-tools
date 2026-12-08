@@ -62,22 +62,64 @@ struct EventKey: Equatable {
     }
 }
 
+/// update 요청에서 바꿀 칸. nil이면 그대로 둔다. location·notes는 .some(nil)이면 지운다.
+struct EventChanges {
+    var title: String?
+    var start: Date?
+    var end: Date?
+    var allDay: Bool?
+    var location: String??
+    var notes: String??
+
+    var isEmpty: Bool {
+        title == nil && !changesTime && location == nil && notes == nil
+    }
+
+    var changesTime: Bool {
+        start != nil || end != nil || allDay != nil
+    }
+
+    static func validTitle(_ title: String) -> Bool {
+        (1...200).contains(title.count)
+    }
+
+    /// 종료가 시작보다 뒤이고, 종일이면 시작·종료가 KST 자정이다.
+    static func validTime(start: Date, end: Date, allDay: Bool) -> Bool {
+        start < end && (!allDay || (RelayTime.isMidnight(start) && RelayTime.isMidnight(end)))
+    }
+
+    /// 바꿀 칸을 기존 일정 값에 합친 뒤 add와 같은 규칙으로 검사한다. 받은 제목과 바뀐 시간만 검사한다.
+    func merged(onto current: EventKey) throws -> EventKey {
+        if let title, !Self.validTitle(title) { throw RelayError.badRequest }
+        let start = self.start ?? current.start
+        let end = self.end ?? current.end
+        let allDay = self.allDay ?? current.allDay
+        if changesTime, !Self.validTime(start: start, end: end, allDay: allDay) {
+            throw RelayError.badRequest
+        }
+        return EventKey(title: title ?? current.title, start: start, end: end, allDay: allDay)
+    }
+}
+
 struct RelayRequest: Decodable {
     enum Operation {
         case calendars
         case list(start: Date, end: Date)
         case add(title: String, start: Date, end: Date, allDay: Bool,
                  calendar: String?, location: String?, notes: String?)
+        case update(eventID: String, changes: EventChanges)
+        case delete(eventID: String)
     }
 
     private enum Key: String, CodingKey {
         case v, id, op, start, end, title, calendar, location, notes
         case createdAt = "created_at"
         case allDay = "all_day"
+        case eventID = "event_id"
     }
 
     private enum Name: String, Decodable {
-        case calendars, list, add
+        case calendars, list, add, update, delete
     }
 
     let id: String?
@@ -102,9 +144,34 @@ struct RelayRequest: Decodable {
                 throw RelayError.badRequest
             }
             let name = try fields.decode(Name.self, forKey: .op)
-            if name == .calendars {
+            switch name {
+            case .calendars:
                 operation = .success(.calendars)
                 return
+            case .update, .delete:
+                let eventID = try fields.decode(String.self, forKey: .eventID)
+                guard (1...512).contains(eventID.count) else { throw RelayError.badRequest }
+                guard name == .update else {
+                    operation = .success(.delete(eventID: eventID))
+                    return
+                }
+                // 빠진 칸은 그대로 두고, 들어온 칸은 null이면 안 되는 형식(location·notes만 null 허용)으로 읽는다.
+                func given<T: Decodable>(_ type: T.Type, _ key: Key) throws -> T? {
+                    fields.contains(key) ? try fields.decode(type, forKey: key) : nil
+                }
+                let changes = EventChanges(
+                    title: try given(String.self, .title),
+                    start: try given(Date.self, .start),
+                    end: try given(Date.self, .end),
+                    allDay: try given(Bool.self, .allDay),
+                    location: try given(String?.self, .location),
+                    notes: try given(String?.self, .notes)
+                )
+                guard !changes.isEmpty else { throw RelayError.badRequest }
+                operation = .success(.update(eventID: eventID, changes: changes))
+                return
+            case .list, .add:
+                break
             }
 
             let start = try fields.decode(Date.self, forKey: .start)
@@ -116,9 +183,9 @@ struct RelayRequest: Decodable {
             }
 
             let title = try fields.decode(String.self, forKey: .title)
-            guard (1...200).contains(title.count) else { throw RelayError.badRequest }
             let allDay = try fields.decode(Bool.self, forKey: .allDay)
-            guard !allDay || (RelayTime.isMidnight(start) && RelayTime.isMidnight(end)) else {
+            guard EventChanges.validTitle(title),
+                  EventChanges.validTime(start: start, end: end, allDay: allDay) else {
                 throw RelayError.badRequest
             }
             operation = .success(.add(
@@ -138,6 +205,7 @@ enum RelayError: String, Error {
     case badRequest = "bad_request"
     case calendarNotFound = "calendar_not_found"
     case calendarReadonly = "calendar_readonly"
+    case notFound = "not_found"
     case tooWide = "too_wide"
     case internalError = "internal"
 
@@ -146,7 +214,8 @@ enum RelayError: String, Error {
         case .noPermission: return "캘린더 전체 접근 권한이 없습니다."
         case .badRequest: return "요청의 필수 항목이 없거나 형식이 올바르지 않습니다."
         case .calendarNotFound: return "지정한 캘린더를 찾을 수 없습니다."
-        case .calendarReadonly: return "지정한 캘린더에 일정을 추가할 수 없습니다."
+        case .calendarReadonly: return "읽기 전용 캘린더라 일정을 추가·수정·삭제할 수 없습니다."
+        case .notFound: return "지정한 일정을 찾을 수 없습니다."
         case .tooWide: return "조회 기간은 최대 31일입니다."
         case .internalError: return "캘린더 요청을 처리하지 못했습니다."
         }
@@ -157,6 +226,7 @@ enum RelayReply {
     case calendars([[String: Any]])
     case events([[String: Any]])
     case event([String: Any])
+    case deleted([String: Any])
     case failure(RelayError)
 
     var logMessage: String {
@@ -173,6 +243,8 @@ enum RelayReply {
             fields["events"] = events
         case .event(let event):
             fields["event"] = event
+        case .deleted(let event):
+            fields["deleted"] = event
         case .failure(let error):
             fields["ok"] = false
             fields["error"] = error.rawValue
