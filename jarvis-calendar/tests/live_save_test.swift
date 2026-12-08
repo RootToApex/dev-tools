@@ -16,6 +16,11 @@ struct LiveSaveTest {
 
     @available(macOS 14.0, *)
     static func run() -> Bool {
+        // 터미널에서 바로 실행하면 권한은 터미널 앱의 것을 쓴다. 번들 밖에는 권한 설명 문구가 없으니 요청하지 않고 멈춘다.
+        if EKEventStore.authorizationStatus(for: .event) != .fullAccess, Bundle.main.bundleIdentifier == nil {
+            print("이 터미널에 캘린더 전체 접근 권한이 없어 멈춥니다. ./live_save_test.sh --app 으로 실행하세요.")
+            return false
+        }
         if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
             let asking = EKEventStore()
             let answered = DispatchSemaphore(value: 0)
