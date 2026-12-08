@@ -39,6 +39,27 @@ enum RelayTime {
         let lastDay = calendar.startOfDay(for: end.addingTimeInterval(-1))
         return calendar.date(byAdding: .day, value: 1, to: lastDay)!
     }
+
+    static func isMidnight(_ date: Date) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar.startOfDay(for: date) == date
+    }
+}
+
+/// 같은 일정인지 가리는 값. 종일 일정의 종료는 EventKit의 23:59:59를 다음 날 자정으로 맞춰 비교한다.
+struct EventKey: Equatable {
+    let title: String
+    let start: Date
+    let end: Date
+    let allDay: Bool
+
+    init(title: String, start: Date, end: Date, allDay: Bool) {
+        self.title = title
+        self.start = start
+        self.end = allDay ? RelayTime.allDayEnd(end) : end
+        self.allDay = allDay
+    }
 }
 
 struct RelayRequest: Decodable {
@@ -96,9 +117,12 @@ struct RelayRequest: Decodable {
 
             let title = try fields.decode(String.self, forKey: .title)
             guard (1...200).contains(title.count) else { throw RelayError.badRequest }
+            let allDay = try fields.decode(Bool.self, forKey: .allDay)
+            guard !allDay || (RelayTime.isMidnight(start) && RelayTime.isMidnight(end)) else {
+                throw RelayError.badRequest
+            }
             operation = .success(.add(
-                title: title, start: start, end: end,
-                allDay: try fields.decode(Bool.self, forKey: .allDay),
+                title: title, start: start, end: end, allDay: allDay,
                 calendar: try fields.decode(String?.self, forKey: .calendar),
                 location: try fields.decode(String?.self, forKey: .location),
                 notes: try fields.decode(String?.self, forKey: .notes)

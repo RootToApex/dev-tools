@@ -1,0 +1,188 @@
+import EventKit
+import Foundation
+
+/// 실제 EventKit 저장 시험. 임시 캘린더를 만들어 그 안에만 쓰고, 끝나면 실패해도 임시 캘린더를 지운다.
+/// 요청은 요청 프로그램과 같은 JSON 파일로 임시 공유 폴더에 넣고 RequestQueue와 CalendarAccess의 add 경로로 처리한다.
+@main
+struct LiveSaveTest {
+    static func main() {
+        guard #available(macOS 14.0, *) else {
+            print("macOS 14 이상이 필요합니다.")
+            exit(1)
+        }
+        exit(run() ? 0 : 1)
+    }
+
+    @available(macOS 14.0, *)
+    static func run() -> Bool {
+        if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+            let asking = EKEventStore()
+            let answered = DispatchSemaphore(value: 0)
+            asking.requestFullAccessToEvents { _, _ in answered.signal() }
+            _ = answered.wait(timeout: .now() + 120)
+        }
+        let status = EKEventStore.authorizationStatus(for: .event)
+        guard status == .fullAccess else {
+            print("캘린더 전체 접근 권한이 없어 멈춥니다(상태 \(status.rawValue)). 임시 캘린더를 만들지 않았습니다.")
+            return false
+        }
+
+        let store = EKEventStore()
+        let name = "중계 시험 " + UUID().uuidString.prefix(8).lowercased()
+        guard !store.calendars(for: .event).contains(where: { $0.title == name }) else {
+            print("같은 이름의 캘린더가 이미 있어 멈춥니다.")
+            return false
+        }
+        var sources: [EKSource] = store.sources.filter { $0.sourceType == .local }
+        if let fallback = store.defaultCalendarForNewEvents?.source,
+           !sources.contains(where: { $0.sourceIdentifier == fallback.sourceIdentifier }) {
+            sources.append(fallback)
+        }
+        var created: EKCalendar?
+        for source in sources {
+            let calendar = EKCalendar(for: .event, eventStore: store)
+            calendar.title = name
+            calendar.source = source
+            do {
+                try store.saveCalendar(calendar, commit: true)
+                created = calendar
+                print("임시 캘린더 생성: \(name) (원본 종류 \(source.sourceType.rawValue), 0=로컬)")
+                break
+            } catch {
+                print("원본 종류 \(source.sourceType.rawValue)에 캘린더를 만들지 못했습니다.")
+            }
+        }
+        guard let temporary = created else {
+            print("임시 캘린더를 만들 수 있는 원본이 없어 멈춥니다.")
+            return false
+        }
+        let temporaryID = temporary.calendarIdentifier
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("relay-live-" + UUID().uuidString, isDirectory: true)
+
+        var failures = 0
+        func check(_ passed: Bool, _ message: String) {
+            print((passed ? "통과: " : "실패: ") + message)
+            if !passed { failures += 1 }
+        }
+
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            do {
+                try store.removeCalendar(temporary, commit: true)
+            } catch {
+                print("임시 캘린더 삭제 실패")
+            }
+            let remaining = EKEventStore().calendars(for: .event).filter {
+                $0.calendarIdentifier == temporaryID || $0.title == name
+            }.count
+            print("임시 캘린더 삭제 확인: 같은 식별자·이름의 캘린더 \(remaining)개 남음")
+        }
+
+        let visible = EKEventStore().calendars(for: .event).filter { $0.title == name }
+        guard visible.count == 1, visible[0].calendarIdentifier == temporaryID else {
+            print("임시 캘린더가 이름으로 하나만 보이지 않아 쓰기 전에 멈춥니다.")
+            return false
+        }
+
+        do {
+            for folder in ["requests", "results"] {
+                try FileManager.default.createDirectory(
+                    at: root.appendingPathComponent(folder, isDirectory: true), withIntermediateDirectories: true)
+            }
+        } catch {
+            print("임시 공유 폴더를 만들지 못했습니다.")
+            return false
+        }
+
+        /// 중계 재시작을 흉내 내도록 부를 때마다 새 큐와 새 EventKit 저장소를 쓴다.
+        func send(_ requests: [[String: Any]]) -> [[String: Any]] {
+            let access = CalendarAccess(store: EKEventStore())
+            let queue = RequestQueue(root: root, log: { print("중계 로그: " + $0) })
+            var ids: [String] = []
+            for (offset, fields) in requests.enumerated() {
+                let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+                ids.append(id)
+                var payload: [String: Any] = [
+                    "v": 1, "id": id, "op": "add",
+                    "created_at": RelayTime.format(Date().addingTimeInterval(Double(offset) / 1000)),
+                    "calendar": name, "location": NSNull(), "notes": NSNull()
+                ]
+                payload.merge(fields) { $1 }
+                let file = root.appendingPathComponent("requests/" + id + ".json")
+                try? JSONSerialization.data(withJSONObject: payload).write(to: file)
+            }
+            queue.poll(now: Date(), hasPermission: { access.hasFullAccess }, handle: access.handle)
+            return ids.map { id in
+                let file = root.appendingPathComponent("results/" + id + ".json")
+                guard let data = try? Data(contentsOf: file),
+                      let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                else { return [:] }
+                return result
+            }
+        }
+
+        func events() -> [EKEvent] {
+            let reader = EKEventStore()
+            guard let calendar = reader.calendar(withIdentifier: temporaryID) else { return [] }
+            let range = reader.predicateForEvents(
+                withStart: RelayTime.parse("2027-01-01T00:00:00+09:00")!,
+                end: RelayTime.parse("2027-02-01T00:00:00+09:00")!, calendars: [calendar])
+            return reader.events(matching: range)
+        }
+
+        func expectEvent(_ result: [String: Any], _ label: String, start: String, end: String, allDay: Bool) {
+            let event = result["event"] as? [String: Any]
+            print("\(label) 결과: ok=\(result["ok"] ?? "없음") start=\(event?["start"] ?? "없음") "
+                  + "end=\(event?["end"] ?? "없음") all_day=\(event?["all_day"] ?? "없음")")
+            check(result["ok"] as? Bool == true && event?["calendar"] as? String == name
+                  && event?["start"] as? String == start && event?["end"] as? String == end
+                  && event?["all_day"] as? Bool == allDay, label + " 결과의 시작·종료·종일·캘린더")
+        }
+
+        let oneDay: [String: Any] = ["title": "시험 종일 하루", "all_day": true,
+                                     "start": "2027-01-05T00:00:00+09:00", "end": "2027-01-06T00:00:00+09:00"]
+        let manyDays: [String: Any] = ["title": "시험 종일 여러 날", "all_day": true,
+                                       "start": "2027-01-07T00:00:00+09:00", "end": "2027-01-10T00:00:00+09:00"]
+        let timed: [String: Any] = ["title": "시험 시간 일정", "all_day": false,
+                                    "start": "2027-01-12T10:00:00+09:00", "end": "2027-01-12T11:30:00+09:00"]
+        let offMidnight: [String: Any] = ["title": "시험 자정 아님", "all_day": true,
+                                          "start": "2027-01-14T00:00:00+09:00", "end": "2027-01-14T23:59:59+09:00"]
+
+        let first = send([oneDay, manyDays, timed])
+        expectEvent(first[0], "종일 하루", start: "2027-01-05T00:00:00.000+09:00",
+                    end: "2027-01-06T00:00:00.000+09:00", allDay: true)
+        expectEvent(first[1], "종일 여러 날", start: "2027-01-07T00:00:00.000+09:00",
+                    end: "2027-01-10T00:00:00.000+09:00", allDay: true)
+        expectEvent(first[2], "시간 일정", start: "2027-01-12T10:00:00.000+09:00",
+                    end: "2027-01-12T11:30:00.000+09:00", allDay: false)
+        var saved = events()
+        for (title, allDay) in [("시험 종일 하루", true), ("시험 종일 여러 날", true), ("시험 시간 일정", false)] {
+            let matches = saved.filter { $0.title == title }
+            check(matches.count == 1 && matches[0].isAllDay == allDay,
+                  "\(title) 저장 \(matches.count)개, isAllDay=\(matches.first.map { String($0.isAllDay) } ?? "없음")")
+        }
+
+        // 재시작 뒤 같은 요청이 다시 오는 경우(새 큐·새 저장소)와 한 번에 두 번 오는 경우.
+        let again = send([oneDay, timed, manyDays, manyDays])
+        expectEvent(again[0], "종일 하루 거듭", start: "2027-01-05T00:00:00.000+09:00",
+                    end: "2027-01-06T00:00:00.000+09:00", allDay: true)
+        expectEvent(again[1], "시간 일정 거듭", start: "2027-01-12T10:00:00.000+09:00",
+                    end: "2027-01-12T11:30:00.000+09:00", allDay: false)
+        expectEvent(again[3], "종일 여러 날 거듭", start: "2027-01-07T00:00:00.000+09:00",
+                    end: "2027-01-10T00:00:00.000+09:00", allDay: true)
+        saved = events()
+        check(saved.count == 3, "같은 요청을 거듭 보낸 뒤 임시 캘린더 일정 \(saved.count)개(기대 3개)")
+
+        let rejected = send([offMidnight])[0]
+        print("자정 아닌 종일 결과: ok=\(rejected["ok"] ?? "없음") error=\(rejected["error"] ?? "없음")")
+        check(rejected["ok"] as? Bool == false && rejected["error"] as? String == "bad_request",
+              "자정이 아닌 종일 요청은 bad_request")
+        saved = events()
+        check(saved.count == 3 && !saved.contains { $0.title == "시험 자정 아님" },
+              "거절한 요청은 저장하지 않음(일정 \(saved.count)개)")
+
+        print(failures == 0 ? "실제 저장 시험 통과" : "실제 저장 시험 실패 \(failures)건")
+        return failures == 0
+    }
+}

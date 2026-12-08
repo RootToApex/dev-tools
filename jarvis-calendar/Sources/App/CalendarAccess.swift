@@ -3,7 +3,11 @@ import Foundation
 
 @available(macOS 14.0, *)
 final class CalendarAccess {
-    private let store = EKEventStore()
+    private let store: EKEventStore
+
+    init(store: EKEventStore = EKEventStore()) {
+        self.store = store
+    }
 
     var hasFullAccess: Bool {
         EKEventStore.authorizationStatus(for: .event) == .fullAccess
@@ -47,6 +51,15 @@ final class CalendarAccess {
             }
             guard let calendar else { return .failure(.calendarNotFound) }
             guard calendar.allowsContentModifications else { return .failure(.calendarReadonly) }
+
+            // 저장 뒤 결과를 쓰기 전에 재시작돼 같은 요청이 다시 와도 일정이 늘지 않게, 같은 일정이 있으면 그것을 돌려준다.
+            let wanted = EventKey(title: title, start: start, end: end, allDay: allDay)
+            let nearby = store.predicateForEvents(withStart: start, end: end, calendars: [calendar])
+            if let same = store.events(matching: nearby).first(where: {
+                EventKey(title: $0.title ?? "", start: $0.startDate, end: $0.endDate, allDay: $0.isAllDay) == wanted
+            }) {
+                return .event(eventFields(same))
+            }
 
             let event = EKEvent(eventStore: store)
             event.calendar = calendar

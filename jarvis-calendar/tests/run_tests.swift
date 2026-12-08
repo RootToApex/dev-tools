@@ -18,6 +18,21 @@ struct RelayTests {
         let nextMidnight = RelayTime.parse("2026-12-05T00:00:00+09:00")!
         assert(RelayTime.allDayEnd(RelayTime.parse("2026-12-04T23:59:59+09:00")!) == nextMidnight)
         assert(RelayTime.allDayEnd(nextMidnight) == nextMidnight)
+        // 종일 요청의 자정 검사: KST 자정만 받는다(소수 초·UTC 자정은 아니다).
+        assert(RelayTime.isMidnight(nextMidnight))
+        assert(!RelayTime.isMidnight(RelayTime.parse("2026-12-05T00:00:00.5+09:00")!))
+        assert(!RelayTime.isMidnight(RelayTime.parse("2026-12-05T09:00:00+09:00")!))
+        // 같은 일정 판정: 종일 일정은 EventKit의 23:59:59 종료와 요청의 다음 날 자정을 같게 본다.
+        let dayStart = RelayTime.parse("2026-12-04T00:00:00+09:00")!
+        let kitEnd = RelayTime.parse("2026-12-04T23:59:59+09:00")!
+        assert(EventKey(title: "휴가", start: dayStart, end: kitEnd, allDay: true)
+               == EventKey(title: "휴가", start: dayStart, end: nextMidnight, allDay: true))
+        assert(EventKey(title: "휴가", start: dayStart, end: nextMidnight, allDay: true)
+               != EventKey(title: "휴가 ", start: dayStart, end: nextMidnight, allDay: true))
+        assert(EventKey(title: "휴가", start: dayStart, end: nextMidnight, allDay: true)
+               != EventKey(title: "휴가", start: dayStart, end: nextMidnight, allDay: false))
+        assert(EventKey(title: "회의", start: dayStart, end: kitEnd, allDay: false)
+               != EventKey(title: "회의", start: dayStart, end: nextMidnight, allDay: false))
         let startTime = RelayTime.parse(baseTime)!
         let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
 
@@ -31,6 +46,8 @@ struct RelayTests {
         let missing = prefix + "7"
         let retry = prefix + "8"
         let denied = prefix + "9"
+        let allDay = prefix + "a"
+        let offMidnight = prefix + "b"
 
         func write(_ id: String, _ operation: String, created: String? = nil,
                    extra: [String: Any] = [:]) throws {
@@ -58,7 +75,8 @@ struct RelayTests {
                 handled.append("list")
                 return .events([["location": NSNull()]])
             case .add(let title, let start, let end, let allDay, let calendar, let location, let notes):
-                assert(end > start && !allDay && calendar == nil && location == nil && notes == nil)
+                assert(end > start && allDay == (title == "종일 일정") && calendar == nil
+                       && location == nil && notes == nil)
                 handled.append(title)
                 return .event(["title": title, "start": RelayTime.format(start),
                                "end": RelayTime.format(end), "all_day": allDay, "calendar": "테스트"])
@@ -98,13 +116,18 @@ struct RelayTests {
         add["all_day"] = false
         add["notes"] = nil
         try write(missing, "add", extra: add)
+        add.merge(["title": "종일 일정", "all_day": true, "notes": NSNull(),
+                   "start": "2026-12-25T00:00:00+09:00", "end": "2026-12-26T00:00:00+09:00"]) { $1 }
+        try write(allDay, "add", extra: add)
+        add["end"] = "2026-12-25T23:59:59+09:00"
+        try write(offMidnight, "add", extra: add)
         try Data("{".utf8).write(to: requests.appendingPathComponent("broken.json"))
         try Data().write(to: requests.appendingPathComponent(".tmp-unpublished"))
 
         queue.poll(now: now, hasPermission: { true }, handle: handle)
         try write(denied, "calendars")
         queue.poll(now: now, hasPermission: { false }, handle: handle)
-        assert(handled == ["일정 제목 이름", "일정 제목 늦음", "calendars", "list"])
+        assert(handled == ["일정 제목 이름", "일정 제목 늦음", "calendars", "list", "종일 일정"])
         let published = try result(early)
         let event = published["event"] as? [String: Any]
         assert(published["v"] as? Int == 1 && published["id"] as? String == early)
@@ -113,7 +136,8 @@ struct RelayTests {
         let available = try result(calendars)
         assert((available["calendars"] as? [[String: Any]])?.first?["is_default"] as? Bool == true)
         for (id, code) in [(denied, "no_permission"), (wide, "too_wide"),
-                           (invalid, "bad_request"), (missing, "bad_request")] {
+                           (invalid, "bad_request"), (missing, "bad_request"),
+                           (offMidnight, "bad_request")] {
             let failure = try result(id)
             assert(failure["ok"] as? Bool == false && failure["error"] as? String == code)
             let detail = failure["detail"] as? String
