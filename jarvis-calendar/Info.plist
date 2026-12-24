@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>JarvisCalendarRelay</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.local.jarvis-calendar-relay</string>
+    <key>CFBundleName</key>
+    <string>JarvisCalendarRelay</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>공유 폴더로 들어온 요청대로 일정을 조회하고 바꾸려면 캘린더 전체 접근 권한이 필요합니다.</string>
+</dict>
+</plist>
