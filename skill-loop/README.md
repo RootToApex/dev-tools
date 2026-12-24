@@ -14,7 +14,7 @@ Claude Code에 되풀이해서 한 요구를 찾아 스킬로 만들고, 그 스
 - 만든 스킬을 저절로 설치하지 않는다. `adopt`를 직접 실행할 때만 `~/.claude/skills/`에 쓴다.
 - 과제나 판정 기준을 저절로 고치지 않는다. 과제가 잘못됐다고 보이면 보고서에 제안만 적는다.
 
-**`mine`은 `~/.claude`의 프롬프트 기록과 피드백 메모를 모델에 보내고, 원문 인용을 `data/`에 저장한다.** 저장소를 공유하기 전에 `data/`를 빼거나 내용을 확인한다.
+**`mine`은 `~/.claude`의 프롬프트 기록, 피드백 메모, 전역 `CLAUDE.md`와 설치된 스킬의 앞부분을 모델에 보내고, 원문 인용을 `data/`에 저장한다.** `gen`·`gen-tasks`·`improve`도 전역 규칙의 일부를 보낸다. 저장소를 공유하기 전에 `data/`를 빼거나 내용을 확인한다.
 
 [첫 확인](#설치와-첫-확인) · [주요 명령](#주요-명령) · [작동 방식](#작동-방식) · [스킬 묶음 비교](#스킬-묶음을-통째로-비교하기) · [시험](#시험)
 
@@ -52,12 +52,13 @@ python3 -m skill_loop improve --skill <만들어진 스킬 이름>
 | `improve --skill <이름>` | 재고 고치기를 되풀이한다. `--max-iters 3`, `--candidates 1`, `--lessons` | `data/skills/<이름>/`, `runs/` |
 | `pipeline [--top 3]` | `mine` → `gen` → `improve`를 이어서 한다. `--themes id1,id2`를 주면 `mine`을 건너뛴다 | 위와 같음 |
 | `import --skill <이름>` | 설치된 스킬을 복사해 온다. 다시 가져오려면 `--force` | `data/skills/<이름>/` |
-| `gen-tasks --skill <이름>` | 가져온 스킬용 과제 5개를 만든다 | `data/skills/<이름>/tasks.json` |
+| `gen-tasks --skill <이름>` | 가져온 스킬용 과제 5개를 만든다. 먼저 `mine`을 한 번 돌려야 한다 | `data/skills/<이름>/tasks.json` |
 | `pipeline-existing --skills a,b` | `import` → `gen-tasks` → `improve`를 이어서 한다 | 위와 같음 |
 | `integration …` | [스킬 묶음을 통째로 잰다](#스킬-묶음을-통째로-비교하기) | `runs/` |
 | **`adopt --skill <이름>`** | **스킬을 설치한다.** 기본은 `best` 버전, `--version v2`로 지정할 수 있다 | `~/.claude/skills/<이름>/SKILL.md` |
 
 - `adopt`는 기존 스킬 폴더를 `~/.claude/skills/_bak-<날짜>/`에 복사한 뒤 `SKILL.md`만 바꾼다. 같은 날 다시 실행하면 그날의 백업을 덮어쓴다.
+- `gen-tasks`는 과제 하나에 "하위 에이전트에 맡겼는가" 판정을 넣는다. 그런 규칙을 쓰지 않으면 `tasks.json`에서 그 과제를 고친다.
 - `best=none`이면 `adopt`가 거절한다. `--version`으로 버전을 지정하면 그래도 설치한다.
 - 기본값의 `improve` 한 번은 `claude`로 과제를 최대 19번 실행한다. 스킬 수정과 문장 판정에 쓰는 호출은 따로 든다.
 
