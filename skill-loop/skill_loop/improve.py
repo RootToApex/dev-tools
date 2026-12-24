@@ -2,7 +2,7 @@
 from . import evaluate as ev
 from . import ledger
 from .llm import call_claude
-from .util import changed_lines, extract_json, read_json, skill_dir, validate_skill_md, write_json
+from .util import changed_lines, extract_json, read_json, read_task_def, skill_dir, validate_skill_md, write_json
 
 MAX_DIFF = 25
 CAUSES = {"A", "B", "C", "D"}
@@ -125,7 +125,7 @@ def improve(name, max_iters=3, llm=call_claude, evaluator=ev.evaluate, global_md
         raise ValueError("candidates 는 1 이상")
     start = ledger.checkpoint()
     sd = skill_dir(name)
-    definition = read_json(sd / "tasks.json")
+    definition = read_task_def(sd)
     tasks = definition["tasks"]
     if global_md is None:
         from .util import claude_home

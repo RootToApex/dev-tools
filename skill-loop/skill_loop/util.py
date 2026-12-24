@@ -92,3 +92,13 @@ def read_json(path: Path, default=None):
     if not Path(path).exists():
         return default
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def read_task_def(sd: Path):
+    """스킬 폴더의 tasks.json 전체({"tasks": [...], ...}). 없으면 먼저 돌릴 명령을 한 줄로 알리고 끝낸다."""
+    f, name = Path(sd) / "tasks.json", Path(sd).name
+    data = read_json(f)
+    if data is None:
+        raise SystemExit("과제 없음: %s (새 스킬이면 gen --theme <주제 id>, 가져온 스킬이면 "
+                         "import --skill %s 다음 gen-tasks --skill %s 를 먼저 실행)" % (f, name, name))
+    return data

@@ -63,6 +63,7 @@ python3 -m skill_loop improve --skill <만들어진 스킬 이름>
 - `gen-tasks`는 과제 하나에 "하위 에이전트에 맡겼는가" 판정을 넣습니다. 그런 규칙을 쓰지 않으면 `tasks.json`에서 그 과제를 고칩니다.
 - `best=none`이면 `adopt`가 거절합니다. `--version`으로 버전을 지정하면 그래도 설치합니다.
 - 기본값의 `improve` 한 번은 `claude`로 과제를 최대 19번 실행합니다. 스킬 수정과 문장 판정에 쓰는 호출은 따로 듭니다.
+- `evaluate`·`improve`·`integration`은 `data/skills/<이름>/tasks.json`이 없으면 어느 파일이 없는지와 먼저 돌릴 명령을 한 줄로 알리고 오류 코드로 끝납니다. 새 스킬이면 `gen --theme <id>`, 가져온 스킬이면 `import` 다음 `gen-tasks`입니다. `integration`은 스킬을 하나도 돌리기 전에 `--skills`의 과제를 모두 확인합니다. `pipeline --themes`는 `data/themes_merged.json`이 없으면 `mine`을 먼저 하라고 알립니다.
 
 ---
 

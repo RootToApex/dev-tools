@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import evaluate as ev
 from .llm import clean_env
-from .util import RUNS, read_json, skill_dir, write_json
+from .util import RUNS, read_task_def, skill_dir, write_json
 
 TEMP_ROOT = "/private/tmp"
 SETTING_SOURCES = "project,local"
@@ -139,6 +139,8 @@ def integration(set_dir, label, skills, repeat=1, hooks=False, model="opus", dry
     names = list(dict.fromkeys(s.strip() for s in skills.split(",") if s.strip()))
     if not names or any(not ev.safe_rel(s) or len(Path(s).parts) != 1 for s in names):
         raise ValueError("--skills 에 스킬 이름 필요")
+    # 앞 스킬에 비용을 쓴 뒤 뒤 스킬에서 멈추지 않도록 과제를 모두 먼저 읽는다.
+    task_lists = {name: read_task_def(skill_dir(name))["tasks"] for name in names}
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     dest = RUNS / (ts + "-integration-" + label)
     summary = {"label": label, "set_dir": str(bundle), "hooks": hooks, "model": model,
@@ -147,7 +149,7 @@ def integration(set_dir, label, skills, repeat=1, hooks=False, model="opus", dry
     before = global_fingerprint(global_root)
     try:
         for name in names:
-            tasks = read_json(skill_dir(name) / "tasks.json")["tasks"]
+            tasks = task_lists[name]
             records = []
             for iteration in range(repeat):
                 for task in tasks:

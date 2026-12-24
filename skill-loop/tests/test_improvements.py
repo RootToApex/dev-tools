@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from skill_loop import cli, evaluate as ev, existing, gen, improve as im, llm
+from skill_loop import cli, evaluate as ev, existing, gen, improve as im, integration as it, llm, util
 
 tempfile.tempdir = str(Path(__file__).resolve().parents[2] / ".harness-tmp")
 Path(tempfile.tempdir).mkdir(exist_ok=True)
@@ -301,3 +301,48 @@ class CliTest(unittest.TestCase):
                 patch.object(existing.imp, "improve") as run:
             existing.pipeline_existing(["x"], candidates=2, lessons=True)
             run.assert_called_once_with("x", 3, candidates=2, lessons=True)
+
+
+class MissingTasksTest(unittest.TestCase):
+    """없는 스킬 이름으로 부르면 파이썬 오류 대신 한 줄 안내와 0이 아닌 종료 코드, 그리고 새 파일 없음."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for patcher in (patch.object(util, "DATA", self.root / "data"),
+                        patch.object(util, "RUNS", self.root / "runs"),
+                        patch.object(ev, "RUNS", self.root / "runs"),
+                        patch.object(it, "RUNS", self.root / "runs"),
+                        patch.object(cli, "DATA", self.root / "data")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def refusal(self, argv):
+        with self.assertRaises(SystemExit) as cm:
+            cli.main(argv)
+        message = cm.exception.code
+        self.assertIsInstance(message, str)  # 문구가 있는 SystemExit 은 종료 코드 1
+        self.assertNotIn("\n", message)
+        self.assertEqual(list(self.root.iterdir()), [])  # data/·runs/ 가 생기지 않음
+        return message
+
+    def assert_task_hint(self, message):
+        for part in ("nope-x", "tasks.json", "gen --theme", "import --skill nope-x", "gen-tasks --skill nope-x"):
+            self.assertIn(part, message)
+        self.assertIn(str(self.root / "data" / "skills" / "nope-x" / "tasks.json"), message)
+
+    def test_evaluate(self):
+        self.assert_task_hint(self.refusal(["evaluate", "--skill", "nope-x"]))
+
+    def test_improve(self):
+        self.assert_task_hint(self.refusal(["improve", "--skill", "nope-x"]))
+
+    def test_integration(self):
+        self.assert_task_hint(self.refusal(
+            ["integration", "--set-dir", str(self.root / "bundle"), "--label", "x", "--skills", "nope-x"]))
+
+    def test_pipeline_themes_without_merged_file(self):
+        message = self.refusal(["pipeline", "--themes", "a"])
+        self.assertIn(str(self.root / "data" / "themes_merged.json"), message)
+        self.assertIn("mine", message)

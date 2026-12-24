@@ -12,7 +12,7 @@ from . import checks as ck
 from . import ledger
 from .llm import call_claude, clean_env
 from .stream import parse_stream
-from .util import RUNS, skill_dir, write_json, read_json
+from .util import RUNS, skill_dir, write_json, read_json, read_task_def
 
 ALLOWED_TOOLS = ",".join("Bash(%s *)" % c for c in
                          ["ls", "cat", "git status", "git diff", "git log", "python3", "grep", "find", "wc", "head"])
@@ -219,7 +219,7 @@ def evaluate(name, version, split="all", no_skill=False, tasks=None, workers=4,
              runner=run_task, out_dir=None):
     start = ledger.checkpoint()
     sd = skill_dir(name)
-    tasks = tasks if tasks is not None else read_json(sd / "tasks.json")["tasks"]
+    tasks = tasks if tasks is not None else read_task_def(sd)["tasks"]
     if split != "all":
         tasks = [t for t in tasks if t.get("split") == split]
     md = None

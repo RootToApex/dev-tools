@@ -58,6 +58,20 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual([c.args[1:] for c in ev._git.call_args_list],
                          [("init", "-q"), ("add", "-A"), ("commit", "-q", "--allow-empty", "-m", "base")])
 
+    def test_missing_tasks_stop_before_any_skill_runs(self):
+        data = self.root / "data" / "skills"
+        (data / "target").mkdir(parents=True)
+        (data / "target" / "tasks.json").write_text(json.dumps({"tasks": [self.task]}))
+        with patch.object(it, "skill_dir", lambda name: data / name), \
+                patch.object(it, "RUNS", self.root / "runs"), \
+                patch.object(it, "run_task") as run:
+            with self.assertRaises(SystemExit) as cm:
+                it.integration(str(self.bundle), "x", "target,nope-x")
+        run.assert_not_called()  # 앞 스킬에 비용을 쓰기 전에 멈춘다
+        self.assertIn("nope-x", cm.exception.code)
+        self.assertIn("gen-tasks --skill nope-x", cm.exception.code)
+        self.assertFalse((self.root / "runs").exists())
+
     def test_fixture_collision_is_error_without_claude(self):
         task = dict(self.task, fixture={"./CLAUDE.md": "fixture rules"})
         with patch.object(ev.subprocess, "run") as run:

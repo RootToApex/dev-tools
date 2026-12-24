@@ -14,7 +14,10 @@ from .util import DATA, read_json
 def pipeline(top=3, ids=None, candidates=1, lessons=False):
     if not ids:
         mine_mod.mine()
-    merged = read_json(DATA / "themes_merged.json")["themes"]
+    merged = read_json(DATA / "themes_merged.json")
+    if merged is None:
+        raise SystemExit("주제 목록 없음: %s (mine 을 먼저 실행)" % (DATA / "themes_merged.json"))
+    merged = merged["themes"]
     for t in select_themes(merged, top, ids):
         print("== 주제 %s ==" % t["id"])
         name = gen_mod.gen(t["id"])
