@@ -28,13 +28,13 @@ cd ~/Library/Application\ Support/colima-ondemand
 `config.json` 한 파일이다. 파일이나 항목이 없으면 `colima_ondemand/config.py`의 기본값을 쓴다.
 
 ```json
-{"runner_count": 4, "runner_prefix": "runner-", "gh_path": "/opt/homebrew/bin/gh"}
+{"runner_count": 3, "runner_prefix": "node-", "gh_path": "/opt/homebrew/bin/gh"}
 ```
 
 | 키 | 값 |
 | --- | --- |
-| `runner_count` | 켜고 끌 러너 서비스 수. 1 이상의 정수 |
-| `runner_prefix` | 러너 이름 접두사. 영문·숫자·`_`·`-` |
+| `runner_count` | 켜고 끌 러너 서비스 수. 1 이상의 정수. 기본 3 |
+| `runner_prefix` | 러너 이름 접두사. 영문·숫자·`_`·`-`. 기본 `node-`. [러너 개수 실험](../experiments/runner-count/README.md)은 이 기본값만 쓴다 |
 | `gh_path` | `gh`의 절대 경로 |
 
 - 위치는 환경 변수 `COLIMA_ONDEMAND_CONFIG`로 바꿀 수 있다. plist에도 같은 경로를 적는다.
