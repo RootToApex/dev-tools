@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import runpy
 import socket
 import subprocess
@@ -12,7 +13,7 @@ from colima_ondemand.api import Unknown
 from colima_ondemand.runtime import Process, Colima, FileLock, attach_budget
 from colima_ondemand.config import Settings
 from colima_ondemand.api import GitHub
-from colima_ondemand.events import Events, report
+from colima_ondemand.events import Events, collect, day, finish, report
 from colima_ondemand.cli import main as cli_main
 from tests.test_controller import API, VM, Clock
 from colima_ondemand.core import Controller
@@ -300,6 +301,106 @@ class RuntimeTests(unittest.TestCase):
         log({"event": "first_job", "cold": True, "delay_seconds": 20, "target_day": "2026-10-23"})
         daily = report(self.path, 14, clock.time())["daily"]
         self.assertEqual(daily["2026-10-23"]["cold_first_job_ratio"], 1)
+
+    def assert_summaries_match_full_recount(self):
+        """Every summary equals a recount of the whole log; malformed lines are counted per file."""
+        days, _ = collect(self.path)
+        expected = {}
+        for date, value in days.items():
+            path = self.path / ("events-" + date + ".jsonl")
+            lines = path.read_text().splitlines() if path.exists() else []
+            expected[date] = dict(finish(value), malformed_events=lines.count("broken"))
+        actual = {path.stem[len("summary-"):]: json.loads(path.read_text())
+                  for path in self.path.glob("summary-*.json")}
+        self.assertEqual(actual, expected)
+
+    def test_event_write_does_not_open_unaffected_days(self):
+        clock = Clock()
+        log = Events(self.path, clock)
+        for _ in range(10):
+            log({"event": "snapshot", "known": True, "running": True})
+            clock.sleep(86400)
+        opened, original = [], Path.open
+
+        def spy(path, *args, **kwargs):
+            opened.append(path.name)
+            return original(path, *args, **kwargs)
+
+        for value in ({"event": "cycle"}, {"event": "snapshot", "known": True, "running": True}):
+            opened.clear()
+            with patch.object(Path, "open", spy):
+                log(value)
+            # Today, the day holding the previous state, and the day that state continues from.
+            newest = sorted(path.name for path in self.path.glob("events-*.jsonl"))[-3:]
+            self.assertEqual(sorted(opened), newest)
+        self.assert_summaries_match_full_recount()
+
+    def test_summaries_match_full_recount_in_boundary_cases(self):
+        on = {"event": "snapshot", "known": True, "running": True}
+        first = {"event": "first_job", "cold": True, "delay_seconds": 95}
+        near_midnight = 1792767590  # 2026-10-23 23:59:50 Asia/Seoul
+        cases = {
+            "midnight": [(0, on), (5, {"event": "cycle"}), (20, on), (50, on)],
+            "quiet_day_between": [(0, on), (30, {"event": "cycle"}), (86400, {"event": "cycle"}), (86430, on)],
+            "resumed_after_days": [(0, on), (6 * 86400, {"event": "cycle"}), (6 * 86400 + 1, on)],
+            "job_waited_for_days": [(0, {"event": "target_job", "target_day": "2026-10-23"})]
+                + [(n * 86400, on) for n in range(1, 7)]
+                + [(6 * 86400 + 9, dict(first, target_day="2026-10-23")), (6 * 86400 + 30, on)],
+            "clock_back_over_midnight": [(0, on), (20, on), (2, on), (4, dict(first, target_day="2026-10-24")),
+                                         (30, on), (86400, on), (2 * 86400, on)],
+            "clock_back_days": [(n * 86400, on) for n in range(5)] + [(86400 + 30, on), (86400 + 60, on)],
+        }
+        for name, steps in cases.items():
+            with self.subTest(name=name):
+                for path in self.path.glob("*-*.json*"):
+                    path.unlink()
+                clock = Clock()
+                log = Events(self.path, clock)
+                for offset, value in steps:
+                    clock.epoch = near_midnight + offset
+                    log(value)
+                    self.assert_summaries_match_full_recount()
+
+    def test_summaries_match_full_recount_in_random_sequences(self):
+        for seed in range(12):
+            with self.subTest(seed=seed):
+                for path in self.path.glob("*-*.json*"):
+                    path.unlink()
+                rng = random.Random(seed)
+                clock = Clock()
+                log = Events(self.path, clock)
+                for _ in range(40):
+                    clock.epoch += rng.choice((1, 30, 30, 30, 20000, 86400, 86400, 4 * 86400, -30, -20000, -3 * 86400))
+                    age = rng.choice((0, 0, 1, 1, 9, -1))
+                    target = day(clock.time() - age * 86400)
+                    log(rng.choice((
+                        {"event": "cycle"},
+                        {"event": "snapshot", "known": True, "running": True},
+                        {"event": "snapshot", "known": True, "running": False},
+                        {"event": "error", "error": "gh_failed"},
+                        {"event": "start_completed", "boot_seconds": 17},
+                        {"event": "target_job", "target_day": target},
+                        {"event": "first_job", "cold": True, "delay_seconds": rng.randrange(200), "target_day": target})))
+                    self.assert_summaries_match_full_recount()
+                    if rng.random() < 0.1:
+                        with (self.path / ("events-" + day(clock.time()) + ".jsonl")).open("a") as stream:
+                            stream.write("broken\n")
+                        log({"event": "cycle"})
+                        self.assert_summaries_match_full_recount()
+
+    def test_malformed_lines_are_per_day_in_summary_and_total_in_report(self):
+        clock = Clock()
+        log = Events(self.path, clock)
+        for broken in (2, 0, 1):
+            log({"event": "snapshot", "known": True, "running": True})
+            with (self.path / ("events-" + day(clock.time()) + ".jsonl")).open("a") as stream:
+                stream.write("broken\n" * broken)
+            log({"event": "cycle"})
+            clock.sleep(86400)
+        counts = [json.loads(path.read_text())["malformed_events"]
+                  for path in sorted(self.path.glob("summary-*.json"))]
+        self.assertEqual(counts, [2, 0, 1])
+        self.assertEqual(report(self.path, 14, clock.time())["malformed_events"], 3)
 
     def test_cli_quiesce_waits_for_ack_and_rejects_error(self):
         client = Mock()
