@@ -1,0 +1,5 @@
+#!/opt/homebrew/bin/python3
+from colima_ondemand.cli import main
+
+if __name__ == "__main__":
+    main()
