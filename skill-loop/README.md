@@ -132,7 +132,7 @@ flowchart TD
 python3 -m skill_loop integration --set-dir /path/to/set --label new --skills skill-a,skill-b --dry-run
 ```
 
-`--dry-run`은 모델을 부르지 않고 작업 폴더와 실행할 명령만 보여 준다. 빼면 실제로 재서 `runs/<시각>-integration-<label>/`에 저장한다.
+`--dry-run`은 모델을 부르지 않고 작업 폴더와 실행할 명령만 보여 준다. 그 작업 폴더는 끝나면 지워지므로 경로만 남는다. 빼면 실제로 재서 `runs/<시각>-integration-<label>/`에 저장한다.
 
 | 인자 | 뜻 |
 | --- | --- |
