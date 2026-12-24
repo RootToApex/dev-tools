@@ -1,6 +1,6 @@
 # 구조
 
-감시기의 구성 요소, 한 순환의 판정, 상태 전이, 남기는 파일을 설명한다. 시간·횟수 같은 규칙은 [켜고 끄는 규칙](../policy/on-off.md)에 있다.
+감시기의 구성 요소, 한 순환의 판정, 상태 전이, 남기는 파일을 설명합니다. 시간·횟수 같은 규칙은 [켜고 끄는 규칙](../policy/on-off.md)에 있습니다.
 
 ## 구성 요소
 
@@ -16,7 +16,7 @@
 | `launchd/com.colima.ondemand.plist` | 로그인할 때 감시기를 띄우는 LaunchAgent |
 | `install.sh` | 운영 기기로 복사하고 기존 VM 자동 시작을 해제 |
 
-순환은 하나뿐이고 겹치지 않는다. 한 순환이 길어지면 놓친 순환을 몰아서 돌리지 않는다. 운영 명령도 같은 프로세스가 순환 사이에 처리한다.
+순환은 하나뿐이고 겹치지 않습니다. 한 순환이 길어지면 놓친 순환을 몰아서 돌리지 않습니다. 운영 명령도 같은 프로세스가 순환 사이에 처리합니다.
 
 ## 한 순환의 판정
 
@@ -39,9 +39,9 @@ flowchart TD
   H -->|예| T[정지 순서 시작]
 ```
 
-- 켜져 있는데 서비스가 하나라도 `active`가 아니면 확인 실패로 본다.
-- `start_exhausted`가 켜져 있으면 고정 중에도 켜기를 시도하지 않는다.
-- 판정이 끝나면 VM 상태를 다시 읽어 로그에 남긴다. 여기까지 성공해야 고정 해제 횟수에 든다.
+- 켜져 있는데 서비스가 하나라도 `active`가 아니면 확인 실패로 봅니다.
+- `start_exhausted`가 켜져 있으면 고정 중에도 켜기를 시도하지 않습니다.
+- 판정이 끝나면 VM 상태를 다시 읽어 로그에 남깁니다. 여기까지 성공해야 고정 해제 횟수에 듭니다.
 
 ## 상태
 
@@ -66,7 +66,7 @@ stateDiagram-v2
   PIN_ON --> OFF : 고정 해제, VM 꺼짐
 ```
 
-고정 중에 켜기에 성공하면 `ACTIVE`가 아니라 `PIN_ON`으로 돌아간다. 고정이 풀리는 조건은 [규칙](../policy/on-off.md#고정이-풀리는-조건)에 있다.
+고정 중에 켜기에 성공하면 `ACTIVE`가 아니라 `PIN_ON`으로 돌아갑니다. 고정이 풀리는 조건은 [규칙](../policy/on-off.md#고정이-풀리는-조건)에 있습니다.
 
 ## 정지 순서
 
@@ -93,19 +93,19 @@ sequenceDiagram
   end
 ```
 
-중간에 오류가 나면 `PIN_ON`으로 바뀌고 서비스를 다시 켠다.
+중간에 오류가 나면 `PIN_ON`으로 바뀌고 서비스를 다시 켭니다.
 
 ## 외부 명령
 
 | 대상 | 방법 | 상한 |
 | --- | --- | --- |
-| GitHub | `gh api --method GET`. HTTP 상태와 헤더까지 받아 해석한다 | 10초 |
+| GitHub | `gh api --method GET`. HTTP 상태와 헤더까지 받아 해석합니다 | 10초 |
 | VM 상태 | `colima list --json`의 `default` 프로필 | 180초 |
 | VM 켜기·끄기 | `colima start`, `colima stop` | 180초 |
 | VM 안 | `colima ssh -- …`로 `pgrep -x Runner.Worker`, `systemctl show`, `sudo -n systemctl start·stop` | 180초 |
 
-- 상한을 넘기면 자식 프로세스 묶음을 종료하고 확인 실패로 다룬다.
-- 자식 명령은 감시기의 잠금을 물려받는다. 감시기가 죽어도 실행 중인 `colima` 명령이 끝날 때까지 새 감시기가 끼어들지 못한다.
+- 상한을 넘기면 자식 프로세스 묶음을 종료하고 확인 실패로 다룹니다.
+- 자식 명령은 감시기의 잠금을 물려받습니다. 감시기가 죽어도 실행 중인 `colima` 명령이 끝날 때까지 새 감시기가 끼어들지 못합니다.
 
 ## 파일
 
@@ -114,9 +114,9 @@ sequenceDiagram
 | 파일 | 내용 |
 | --- | --- |
 | `config.json` | [설정](../runbook.md#설정). 없으면 기본값 |
-| `state.json` | `status`의 값과 이미 센 잡 목록. 다시 시작할 때 읽는다 |
+| `state.json` | `status`의 값과 이미 센 잡 목록. 다시 시작할 때 읽습니다 |
 | `api-budget.json` | GitHub 호출 시각과 대기 종료 시각 |
-| `controller.lock` | 중복 실행을 막는 잠금. 지우지 않는다 |
+| `controller.lock` | 중복 실행을 막는 잠금. 지우지 않습니다 |
 | `control.sock` | `controllerctl`이 연결하는 소켓 |
 
 `~/Library/Logs/colima-ondemand/`
@@ -124,7 +124,7 @@ sequenceDiagram
 | 파일 | 내용 |
 | --- | --- |
 | `events-YYYY-MM-DD.jsonl` | 이벤트 한 줄에 하나. 날짜는 한국 시간 |
-| `summary-YYYY-MM-DD.json` | 일별 집계. 이벤트에서 다시 계산할 수 있다 |
+| `summary-YYYY-MM-DD.json` | 일별 집계. 이벤트에서 다시 계산할 수 있습니다 |
 
 ### 이벤트
 
@@ -135,4 +135,4 @@ sequenceDiagram
 | 끄기 | `drain_requested`, `drain_cancelled`, `stop_requested`, `stop_completed` |
 | 잡 | `target_job`(처음 관측), `job_started`, `first_job`(기동 뒤 첫 잡), `first_job_warning`(대기 90초 초과) |
 
-기록하는 항목은 `events.py`의 `FIELDS`에 있는 것뿐이다. 그 밖의 값은 버린다.
+기록하는 항목은 `events.py`의 `FIELDS`에 있는 것뿐입니다. 그 밖의 값은 버립니다.
