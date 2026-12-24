@@ -20,6 +20,8 @@ cd ~/Library/Application\ Support/colima-ondemand
 | 실행 파일·설정 파일의 절대 경로 | `launchd/com.colima.ondemand.plist` |
 | Colima 경로와 프로필(`default`) | `colima_ondemand/runtime.py`의 `Colima` |
 | Python 경로 | plist와 `controllerctl` 첫 줄. 함께 고친다 |
+| 설치할 때 있는지 보는 `gh` 경로 | `install.sh`. 설정의 `gh_path`와 따로 고정돼 있다 |
+| 날짜를 나누는 시간대(`Asia/Seoul`) | `colima_ondemand/events.py`의 `KST`, `colima_ondemand/core.py`의 `observe` |
 
 서비스 이름은 `actions.runner.<소유자>-<저장소>.<접두사><번호>.service` 모양이다. 러너마다 등록된 저장소가 다를 수 있다. 코드에 고정된 값은 1~3번과 4번 이후가 서로 다른 저장소다.
 

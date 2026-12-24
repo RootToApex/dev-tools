@@ -17,7 +17,7 @@ python3 experiments/runner-count/cli.py runners status --dry-run
 
 실제로 돌리기 전에 갖출 것:
 
-- 운영 기기에 비밀번호 없이 SSH로 접속되고, 그 기기의 `gh`가 대상 저장소의 PR·러너를 다룰 권한을 가진다. SSH 별칭, 저장소, 경로는 `common.py`, `runners.py`, `load.py`, `recording.py`에 고정돼 있다.
+- 운영 기기에 비밀번호 없이 SSH로 접속되고, 그 기기의 `gh`가 대상 저장소의 PR·러너를 다룰 권한을 가진다. SSH 별칭, 저장소, 경로는 `common.py`, `runners.py`, `load.py`, `recording.py`에 고정돼 있다. VM 계정 이름은 `runners.py`, 기준 가지(`dev`)는 `load.py`, 기다릴 워크플로 이름(`ci`)은 `driver.py`에 있다.
 - 운영 기기에 대상 저장소의 체크아웃이 있다. 원격 주소를 읽을 때만 쓰고 고치지 않는다.
 - VM이 켜져 있고, 실험하는 동안 [감시기](../../README.md)가 VM을 끄지 않게 `pin-on`해 둔다.
 - 다른 CI가 돌지 않는다. 칸마다 저장소의 실행이 모두 끝날 때까지 최대 120분 기다린다.
