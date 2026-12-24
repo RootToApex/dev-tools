@@ -28,6 +28,7 @@ app="$HOME/Applications/JarvisCalendarRelay.app"
 agent="$HOME/Library/LaunchAgents/$label.plist"
 shared="${JARVIS_CALENDAR_DIR-/Users/Shared/jarvis-calendar}"
 domain="gui/$(id -u)"
+bot_user="${JARVIS_BOT_USER:?요청 프로그램이 도는 맥 계정 이름을 JARVIS_BOT_USER에 넣으세요}"
 
 if [[ "$shared" != /* ]]; then
     printf 'JARVIS_CALENDAR_DIR에 절대 경로를 지정하세요.\n' >&2
@@ -41,7 +42,11 @@ fi
 run mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
 run mkdir -p "$shared/requests/bad" "$shared/results"
 run chgrp staff "$shared" "$shared/requests" "$shared/requests/bad" "$shared/results"
-run chmod 2775 "$shared" "$shared/requests" "$shared/requests/bad" "$shared/results"
+run chmod 2775 "$shared/requests" "$shared/requests/bad" "$shared/results"
+# 맨 위 폴더를 닫고 요청 프로그램 계정에만 연다. 요청자를 가리지 않으므로 다른 계정이 일정을 읽거나 바꾸지 못하게 한다.
+run chmod -N "$shared"
+run chmod +a "user:$bot_user allow list,search,add_file,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity" "$shared"
+run chmod 700 "$shared"
 
 if "$dry_run"; then
     printf '등록된 경우 /bin/launchctl bootout %q\n' "$domain/$label"

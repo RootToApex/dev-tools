@@ -27,14 +27,14 @@
 
 ```sh
 ./build.sh --dry-run
-./install.sh --dry-run
+JARVIS_BOT_USER=<요청 프로그램 계정> ./install.sh --dry-run
 ```
 
 그대로 진행해도 되면 빌드하고 설치한다.
 
 ```sh
 ./build.sh
-./install.sh
+JARVIS_BOT_USER=<요청 프로그램 계정> ./install.sh
 ```
 
 1. 권한 창이 뜨면 **전체 접근 허용**을 고른다. 이미 거절했다면 **시스템 설정 → 개인정보 보호 및 보안 → 캘린더**에서 JarvisCalendarRelay를 켠다.
@@ -54,7 +54,7 @@
 
 `install.sh`는 앱을 `~/Applications/`에, 자동 실행 설정을 `~/Library/LaunchAgents/`에 두고 공유 폴더를 만든다. 다시 실행하면 앱을 바꿔 끼운다.
 
-공유 폴더의 기본 위치는 `/Users/Shared/jarvis-calendar`다. 바꾸려면 `JARVIS_CALENDAR_DIR`에 절대 경로를 넣어 `install.sh`를 실행하고, 요청 프로그램에도 같은 경로를 알려 준다.
+공유 폴더의 기본 위치는 `/Users/Shared/jarvis-calendar`다. 바꾸려면 `JARVIS_CALENDAR_DIR`에 절대 경로를 넣어 `install.sh`를 실행하고, 요청 프로그램에도 같은 경로를 알려 준다. 맨 위 폴더는 700으로 닫고 요청 프로그램 계정에만 접근 규칙(ACL)으로 연다. 요청 프로그램 계정 이름은 `JARVIS_BOT_USER`로 넣는다(필수).
 
 ---
 
