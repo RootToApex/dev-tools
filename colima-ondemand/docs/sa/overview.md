@@ -21,7 +21,6 @@
 ## 한 순환의 판정
 
 ```mermaid
-%%{init: {"theme": "neutral"}}%%
 flowchart TD
   A[순환 시작] --> B{"VM·잡·서비스를<br/>모두 확인했나"}
   B -->|아니오| P["PIN_ON으로 고정하고<br/>서비스·VM 복구"]
@@ -47,7 +46,6 @@ flowchart TD
 ## 상태
 
 ```mermaid
-%%{init: {"theme": "neutral"}}%%
 stateDiagram-v2
   [*] --> OFF : 상태 파일 없음
   [*] --> PIN_ON : 이전 상태 파일 있음
@@ -73,7 +71,6 @@ stateDiagram-v2
 ## 정지 순서
 
 ```mermaid
-%%{init: {"theme": "neutral"}}%%
 sequenceDiagram
   autonumber
   participant C as 감시기
