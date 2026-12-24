@@ -145,7 +145,7 @@ sequenceDiagram
 /usr/bin/python3 -m unittest discover -s experiments/runner-count/tests -t .
 ```
 
-둘 다 가짜 시계·API·VM을 쓴다. 실제 `gh` 응답, VM 안의 서비스 권한, 메모리 반환은 이 시험으로 확인되지 않으므로 설치할 때 직접 본다.
+둘째 시험에는 직접 넣어야 하는 [입력 파일](experiments/runner-count/README.md#시험)이 하나 있다. 둘 다 가짜 시계·API·VM을 쓴다. 실제 `gh` 응답, VM 안의 서비스 권한, 메모리 반환은 이 시험으로 확인되지 않으므로 설치할 때 직접 본다.
 
 ---
 

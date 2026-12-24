@@ -102,3 +102,6 @@ VM 6코어·16GiB, PR 2개를 동시에 연 칸만 쟀다. 칸마다 한 번이�
 ```sh
 /usr/bin/python3 -m unittest discover -s experiments/runner-count/tests -t .
 ```
+
+`test_marker_triggers_all_scopes_from_input`는 대상 저장소의 잡 선택 스크립트를 `inputs/ci-scope.py`에 두어야 돈다. 공개본에는 넣지 않았으므로
+파일이 없으면 이 시험 하나만 건너뛴다.
