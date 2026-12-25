@@ -8,16 +8,15 @@ from . import improve as imp
 from . import integration as integration_mod
 from . import mine as mine_mod
 from .merge import merge as merge_themes_cmd, select_themes
-from .util import DATA, read_json
+from .util import DATA, read_themes
 
 
 def pipeline(top=3, ids=None, candidates=1, lessons=False):
-    if not ids:
+    if ids is None:
         mine_mod.mine()
-    merged = read_json(DATA / "themes_merged.json")
-    if merged is None:
-        raise SystemExit("주제 목록 없음: %s (mine 을 먼저 실행)" % (DATA / "themes_merged.json"))
-    merged = merged["themes"]
+    elif not ids:
+        raise SystemExit("--themes 에 주제 id 가 없음 (id1,id2 로 지정)")
+    merged = read_themes(DATA / "themes_merged.json")["themes"]
     for t in select_themes(merged, top, ids):
         print("== 주제 %s ==" % t["id"])
         name = gen_mod.gen(t["id"])
@@ -74,7 +73,7 @@ def main(argv=None):
     elif a.cmd == "adopt":
         adopt_mod.adopt(a.skill, a.version)
     elif a.cmd == "pipeline":
-        pipeline(a.top, a.themes.split(",") if a.themes else None, candidates=a.candidates, lessons=a.lessons)
+        pipeline(a.top, None if a.themes is None else [i.strip() for i in a.themes.split(",") if i.strip()], candidates=a.candidates, lessons=a.lessons)
     elif a.cmd == "import":
         ex.import_skill(a.skill, a.force)
     elif a.cmd == "gen-tasks":

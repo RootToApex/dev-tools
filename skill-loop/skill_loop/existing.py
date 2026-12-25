@@ -6,7 +6,7 @@ from . import improve as imp
 from . import ledger
 from .gen import CHECK_DOC, validate_tasks
 from .llm import call_claude
-from .util import DATA, claude_home, extract_json, parse_frontmatter, read_json, skill_dir, validate_skill_md, write_json
+from .util import DATA, claude_home, extract_json, parse_frontmatter, read_skill_md, read_themes, skill_dir, validate_skill_md, write_json
 
 
 def import_skill(name, force=False):
@@ -101,10 +101,9 @@ def validate_existing_tasks(tasks):
 def gen_tasks(name, llm=call_claude, themes=None, claude_md=None, retries=1):
     start = ledger.checkpoint()
     sd = skill_dir(name)
-    md = (sd / "v0" / "SKILL.md").read_text(encoding="utf-8")
+    md = read_skill_md(sd)
     if themes is None:
-        p = DATA / "themes_merged.json"
-        themes = read_json(p if p.exists() else DATA / "themes.json")["themes"]
+        themes = read_themes(DATA / "themes_merged.json", DATA / "themes.json")["themes"]
     if claude_md is None:
         g = claude_home() / "CLAUDE.md"
         claude_md = g.read_text(encoding="utf-8") if g.exists() else ""

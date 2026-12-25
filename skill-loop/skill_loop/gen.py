@@ -5,7 +5,7 @@ from . import checks as ck
 from . import ledger
 from .evaluate import safe_rel
 from .llm import call_claude
-from .util import DATA, claude_home, extract_json, read_json, skill_dir, validate_skill_md, write_json
+from .util import DATA, claude_home, extract_json, read_json, read_themes, skill_dir, validate_skill_md, write_json
 
 CHECK_DOC = """지원 check 타입(기계적 판정 가능한 것만, llm_judge 는 최후 수단):
 - {"type":"skill_invoked"}  메인이 이 스킬을 Skill 도구로 호출했나
@@ -92,8 +92,7 @@ def parse_gen(resp, name):
 
 def gen(theme_id, themes_path=None, llm=call_claude, retries=1):
     start = ledger.checkpoint()
-    mp = DATA / "themes_merged.json"
-    th = read_json(themes_path or (mp if mp.exists() else DATA / "themes.json"))
+    th = read_themes(*([themes_path] if themes_path else [DATA / "themes_merged.json", DATA / "themes.json"]))
     theme = next((t for t in th["themes"] if t["id"] == theme_id), None)
     if not theme:
         raise SystemExit("주제 없음: %s" % theme_id)

@@ -94,6 +94,24 @@ def read_json(path: Path, default=None):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def read_themes(*paths):
+    """주제 목록 전체({"themes": [...]}). 앞에서부터 처음 있는 파일을 쓴다. 하나도 없으면 마지막 경로를 대며 mine 을 안내하고 끝낸다."""
+    f = next((Path(p) for p in paths if Path(p).exists()), Path(paths[-1]))
+    data = read_json(f)
+    if data is None:
+        raise SystemExit("주제 목록 없음: %s (mine 을 먼저 실행)" % f)
+    return data
+
+
+def read_skill_md(sd: Path, version="v0"):
+    """스킬 폴더의 <version>/SKILL.md 본문. 없으면 먼저 할 일을 한 줄로 알리고 끝낸다."""
+    f, name = Path(sd) / version / "SKILL.md", Path(sd).name
+    if not f.is_file():
+        raise SystemExit("스킬 없음: %s (가져온 스킬이면 import --skill %s, 새 스킬이면 gen --theme <주제 id>, "
+                         "버전을 잘못 줬으면 --version 확인)" % (f, name))
+    return f.read_text(encoding="utf-8")
+
+
 def read_task_def(sd: Path):
     """스킬 폴더의 tasks.json 전체({"tasks": [...], ...}). 없으면 먼저 돌릴 명령을 한 줄로 알리고 끝낸다."""
     f, name = Path(sd) / "tasks.json", Path(sd).name

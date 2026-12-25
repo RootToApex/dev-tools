@@ -1,6 +1,6 @@
 """잘게 쪼개진 주제 병합 + testable 판정."""
 from .llm import call_claude
-from .util import DATA, extract_json, read_json, write_json
+from .util import DATA, extract_json, read_themes, write_json
 
 
 def merge_prompt(themes):
@@ -44,7 +44,7 @@ def merge_groups(themes, groups, max_quotes=30):
 
 
 def merge(src=None, dst=None, llm=call_claude):
-    th = read_json(src or DATA / "themes.json")["themes"]
+    th = read_themes(src or DATA / "themes.json")["themes"]
     groups = extract_json(llm(merge_prompt(th), "sonnet"))
     groups = groups["groups"] if isinstance(groups, dict) else groups
     merged = merge_groups(th, groups)
@@ -58,5 +58,8 @@ def select_themes(themes, top=3, ids=None):
     """testable=true 만, count 내림차순. covered 여부로 미루지 않는다."""
     if ids:
         by = {t["id"]: t for t in themes}
-        return [by[i] for i in ids if i in by]
+        missing = [i for i in ids if i not in by]
+        if missing:
+            raise SystemExit("없는 주제 id: %s (주제 목록: data/themes_merged.json)" % ", ".join(missing))
+        return [by[i] for i in ids]
     return sorted((t for t in themes if t.get("testable")), key=lambda t: -t["count"])[:top]

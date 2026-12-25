@@ -12,7 +12,7 @@ from . import checks as ck
 from . import ledger
 from .llm import call_claude, clean_env
 from .stream import parse_stream
-from .util import RUNS, skill_dir, write_json, read_json, read_task_def
+from .util import RUNS, skill_dir, write_json, read_json, read_skill_md, read_task_def
 
 ALLOWED_TOOLS = ",".join("Bash(%s *)" % c for c in
                          ["ls", "cat", "git status", "git diff", "git log", "python3", "grep", "find", "wc", "head"])
@@ -224,7 +224,7 @@ def evaluate(name, version, split="all", no_skill=False, tasks=None, workers=4,
         tasks = [t for t in tasks if t.get("split") == split]
     md = None
     if not no_skill:
-        md = (sd / version / "SKILL.md").read_text(encoding="utf-8")
+        md = read_skill_md(sd, version)
     existing = is_existing(name)
     if existing:  # 기준선도 원본 이름을 넘겨 skill_invoked 를 원본 기준으로 판정
         kw = {"existing": True, "extra_dir": sd / "extra"}

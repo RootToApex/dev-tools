@@ -2,7 +2,7 @@
 from . import evaluate as ev
 from . import ledger
 from .llm import call_claude
-from .util import changed_lines, extract_json, read_json, read_task_def, skill_dir, validate_skill_md, write_json
+from .util import changed_lines, extract_json, read_json, read_skill_md, read_task_def, skill_dir, validate_skill_md, write_json
 
 MAX_DIFF = 25
 CAUSES = {"A", "B", "C", "D"}
@@ -127,6 +127,7 @@ def improve(name, max_iters=3, llm=call_claude, evaluator=ev.evaluate, global_md
     sd = skill_dir(name)
     definition = read_task_def(sd)
     tasks = definition["tasks"]
+    read_skill_md(sd)  # 기준선을 재기(돈이 들기) 전에 v0 가 있는지 본다
     if global_md is None:
         from .util import claude_home
         g = claude_home() / "CLAUDE.md"

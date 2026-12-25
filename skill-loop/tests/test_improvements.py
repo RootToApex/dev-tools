@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from skill_loop import cli, evaluate as ev, existing, gen, improve as im, integration as it, llm, util
+from skill_loop import cli, evaluate as ev, existing, gen, improve as im, integration as it, llm, merge, util
 
 tempfile.tempdir = str(Path(__file__).resolve().parents[2] / ".harness-tmp")
 Path(tempfile.tempdir).mkdir(exist_ok=True)
@@ -291,7 +291,7 @@ class CliTest(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs, {"candidates": 2, "lessons": True})
 
     def test_pipeline_forwarding(self):
-        with patch.object(cli, "read_json", return_value={"themes": []}), \
+        with patch.object(cli, "read_themes", return_value={"themes": []}), \
                 patch.object(cli, "select_themes", return_value=[{"id": "t"}]), \
                 patch.object(cli.gen_mod, "gen", return_value="x"), patch.object(cli.imp, "improve") as run:
             cli.pipeline(ids=["t"], candidates=2, lessons=True)
@@ -346,3 +346,138 @@ class MissingTasksTest(unittest.TestCase):
         message = self.refusal(["pipeline", "--themes", "a"])
         self.assertIn(str(self.root / "data" / "themes_merged.json"), message)
         self.assertIn("mine", message)
+
+
+class MissingInputsTest(unittest.TestCase):
+    """주제 목록·SKILL.md·없는 주제 id: 파이썬 오류나 조용한 성공 대신 한 줄 안내와 오류 코드, 모델 호출 0, 새 파일 0."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.data = self.root / "data"
+        patchers = [patch.object(mod, "DATA", self.data) for mod in (util, cli, gen, existing, merge)]
+        patchers += [patch.object(util, "RUNS", self.root / "runs"), patch.object(ev, "RUNS", self.root / "runs"),
+                     patch.dict("os.environ", {"CLAUDE_HOME": str(self.root / "home")})]
+        self.spawned = patch("subprocess.run", side_effect=AssertionError("모델·평가기를 부르면 안 됨"))
+        patchers.append(self.spawned)
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def tree(self):
+        return sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*"))
+
+    def refusal(self, argv=None, call=None):
+        before = self.tree()
+        with self.assertRaises(SystemExit) as cm:
+            if call:
+                call()
+            else:
+                cli.main(argv)
+        message = cm.exception.code
+        self.assertIsInstance(message, str)
+        self.assertNotIn("\n", message)
+        self.assertEqual(self.tree(), before)
+        return message
+
+    def skill(self, name="s1", tasks=True, versions=("v0",)):
+        sd = self.data / "skills" / name
+        for v in versions:
+            (sd / v).mkdir(parents=True, exist_ok=True)
+            (sd / v / "SKILL.md").write_text(MD, encoding="utf-8")
+        sd.mkdir(parents=True, exist_ok=True)
+        if tasks:
+            (sd / "tasks.json").write_text(json.dumps({"theme": "t", "tasks": [
+                {"id": "a", "split": "train", "prompt": "p", "checks": []}]}))
+        return sd
+
+    def assert_themes_hint(self, message, path):
+        self.assertIn("주제 목록 없음", message)
+        self.assertIn(str(path), message)
+        self.assertIn("mine", message)
+
+    def test_merge_without_themes(self):
+        self.assert_themes_hint(self.refusal(["merge"]), self.data / "themes.json")
+
+    def test_merge_with_missing_src(self):
+        src = self.root / "x.json"
+        self.assert_themes_hint(self.refusal(call=lambda: merge.merge(src=src)), src)
+
+    def test_gen_without_themes(self):
+        self.assert_themes_hint(self.refusal(["gen", "--theme", "x"]), self.data / "themes.json")
+
+    def test_gen_with_missing_themes_path(self):
+        src = self.root / "x.json"
+        self.assert_themes_hint(self.refusal(call=lambda: gen.gen("x", themes_path=src)), src)
+
+    def test_gen_tasks_without_themes(self):
+        self.skill()
+        self.assert_themes_hint(self.refusal(["gen-tasks", "--skill", "s1"]), self.data / "themes.json")
+
+    def test_theme_file_order_unchanged(self):
+        util.write_json(self.data / "themes.json", {"themes": ["raw"]})
+        self.assertEqual(util.read_themes(self.data / "themes_merged.json", self.data / "themes.json"),
+                         {"themes": ["raw"]})
+        util.write_json(self.data / "themes_merged.json", {"themes": ["merged"]})
+        self.assertEqual(util.read_themes(self.data / "themes_merged.json", self.data / "themes.json"),
+                         {"themes": ["merged"]})
+
+    def assert_skill_hint(self, message, path, name):
+        for part in ("스킬 없음", str(path), "import --skill " + name, "gen --theme", "--version"):
+            self.assertIn(part, message)
+
+    def test_gen_tasks_without_imported_skill(self):
+        util.write_json(self.data / "themes.json", {"themes": []})
+        self.assert_skill_hint(self.refusal(["gen-tasks", "--skill", "none"]),
+                               self.data / "skills" / "none" / "v0" / "SKILL.md", "none")
+
+    def test_evaluate_wrong_version(self):
+        self.skill()
+        self.assert_skill_hint(self.refusal(["evaluate", "--skill", "s1", "--version", "v9"]),
+                               self.data / "skills" / "s1" / "v9" / "SKILL.md", "s1")
+
+    def test_evaluate_no_skill_needs_no_skill_md(self):
+        sd = self.skill(versions=())
+        fake = lambda t, s, m: {"id": t["id"], "split": t["split"], "status": "ok", "passed": True, "cost_usd": 0}
+        with patch.object(ev, "skill_dir", return_value=sd):
+            r = ev.evaluate("s1", "v0", no_skill=True, runner=fake, out_dir=self.root / "out")
+        self.assertEqual(r["version"], "no-skill")
+
+    def test_improve_without_v0_measures_nothing(self):
+        self.skill(versions=())
+        evaluator = Mock()
+        msg = self.refusal(call=lambda: im.improve("s1", evaluator=evaluator))
+        self.assertIn("스킬 없음", msg)
+        evaluator.assert_not_called()
+        self.assert_skill_hint(self.refusal(["improve", "--skill", "s1"]),
+                               self.data / "skills" / "s1" / "v0" / "SKILL.md", "s1")
+
+    def pipeline_themes(self, ids="a,b"):
+        util.write_json(self.data / "themes_merged.json", {"themes": [
+            {"id": "a", "testable": True, "count": 1}, {"id": "b", "testable": True, "count": 2}]})
+
+    def test_pipeline_unknown_ids_stop_before_any_work(self):
+        self.pipeline_themes()
+        with patch.object(cli.mine_mod, "mine") as mine, patch.object(cli.gen_mod, "gen") as g, \
+                patch.object(cli.imp, "improve") as run:
+            msg = self.refusal(["pipeline", "--themes", "a, zzz,yyy"])
+            for part in ("zzz", "yyy"):
+                self.assertIn(part, msg)
+            self.assertNotIn("a,", msg.replace("a, zzz", ""))
+            mine.assert_not_called(); g.assert_not_called(); run.assert_not_called()
+
+    def test_pipeline_themes_trims_spaces(self):
+        self.pipeline_themes()
+        with patch.object(cli.mine_mod, "mine") as mine, patch.object(cli.gen_mod, "gen", return_value="x") as g, \
+                patch.object(cli.imp, "improve"):
+            cli.main(["pipeline", "--themes", "a, b"])
+            self.assertEqual([c.args for c in g.call_args_list], [("a",), ("b",)])
+            mine.assert_not_called()
+
+    def test_pipeline_themes_without_ids_never_mines(self):
+        for value in (",", "", " , "):
+            with patch.object(cli.mine_mod, "mine") as mine:
+                msg = self.refusal(["pipeline", "--themes", value])
+                self.assertIn("--themes", msg)
+                mine.assert_not_called()

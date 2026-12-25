@@ -63,7 +63,11 @@ python3 -m skill_loop improve --skill <만들어진 스킬 이름>
 - `gen-tasks`는 과제 하나에 "하위 에이전트에 맡겼는가" 판정을 넣습니다. 그런 규칙을 쓰지 않으면 `tasks.json`에서 그 과제를 고칩니다.
 - `best=none`이면 `adopt`가 거절합니다. `--version`으로 버전을 지정하면 그래도 설치합니다.
 - 기본값의 `improve` 한 번은 `claude`로 과제를 최대 19번 실행합니다. 스킬 수정과 문장 판정에 쓰는 호출은 따로 듭니다.
-- `evaluate`·`improve`·`integration`은 `data/skills/<이름>/tasks.json`이 없으면 어느 파일이 없는지와 먼저 돌릴 명령을 한 줄로 알리고 오류 코드로 끝납니다. 새 스킬이면 `gen --theme <id>`, 가져온 스킬이면 `import` 다음 `gen-tasks`입니다. `integration`은 스킬을 하나도 돌리기 전에 `--skills`의 과제를 모두 확인합니다. `pipeline --themes`는 `data/themes_merged.json`이 없으면 `mine`을 먼저 하라고 알립니다.
+- 필요한 파일이 없으면 파이썬 오류나 조용한 종료 대신 한 줄 안내와 오류 코드로 끝납니다. 모델은 부르지 않고 새 파일도 만들지 않습니다.
+  - `tasks.json`(`evaluate`·`improve`·`integration`): 새 스킬이면 `gen --theme <id>`, 가져온 스킬이면 `import` 다음 `gen-tasks`입니다. `integration`은 스킬을 하나도 돌리기 전에 `--skills`의 과제를 모두 확인합니다.
+  - 주제 목록(`merge`·`gen`·`gen-tasks`·`pipeline`): `mine`을 먼저 실행합니다. `gen`·`gen-tasks`는 `data/themes_merged.json`이 있으면 그것을, 없으면 `data/themes.json`을 읽습니다. `merge`는 `themes.json`, `pipeline`은 `themes_merged.json`만 읽습니다.
+  - `SKILL.md`(`evaluate`·`gen-tasks`·`improve`): 가져온 스킬이면 `import`, 새 스킬이면 `gen`, `--version`을 잘못 줬으면 그 값을 확인합니다. `improve`는 기준선을 재기 전에 확인하고, `evaluate --no-skill`은 `SKILL.md` 없이도 돕니다.
+  - 없는 주제 id(`pipeline --themes`): 하나라도 목록에 없으면 어떤 주제도 만들기 전에 없는 id를 모두 적고 끝납니다. 쉼표 뒤 공백은 무시하고, `--themes`를 주면 `mine`은 돌지 않습니다.
 
 ---
 
